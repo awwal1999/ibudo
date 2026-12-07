@@ -2,7 +2,9 @@
 
 use App\Http\Middleware\HandleAppearance;
 use App\Http\Middleware\HandleInertiaRequests;
+use App\Modules\Identity\Http\Middleware\EnsureActiveRole;
 use App\Modules\Identity\Http\Middleware\EnsurePhoneIsVerified;
+use App\Modules\Portfolio\Http\Middleware\ResolveCurrentLandlord;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
@@ -26,6 +28,8 @@ return Application::configure(basePath: dirname(__DIR__))
 
         $middleware->alias([
             'phone.verified' => EnsurePhoneIsVerified::class,
+            'active.role' => EnsureActiveRole::class,
+            'landlord.context' => ResolveCurrentLandlord::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {

@@ -4,6 +4,7 @@ namespace Tests\Feature\Admin;
 
 use App\Models\User;
 use App\Modules\Admin\Audit\AuditLogger;
+use App\Modules\Portfolio\Models\Landlord;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use LogicException;
 use Tests\TestCase;
@@ -16,6 +17,7 @@ class AuditLoggerTest extends TestCase
     {
         $actor = User::factory()->create();
         $subject = User::factory()->create();
+        $landlord = Landlord::factory()->create();
         $this->actingAs($actor);
 
         $log = app(AuditLogger::class)->record(
@@ -23,7 +25,7 @@ class AuditLoggerTest extends TestCase
             $subject,
             before: ['name' => 'Old'],
             after: ['name' => 'New'],
-            landlordId: 42,
+            landlordId: $landlord->id,
         );
 
         $this->assertSame($actor->id, $log->actor_user_id);
@@ -33,7 +35,7 @@ class AuditLoggerTest extends TestCase
         $this->assertSame($subject->id, $log->subject_id);
         $this->assertSame(['name' => 'Old'], $log->before);
         $this->assertSame(['name' => 'New'], $log->after);
-        $this->assertSame(42, $log->landlord_id);
+        $this->assertSame($landlord->id, $log->landlord_id);
         $this->assertSame('127.0.0.1', $log->ip);
     }
 
