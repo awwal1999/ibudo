@@ -24,4 +24,9 @@ class PhoneNumberTest extends TestCase
         $this->assertNull(PhoneNumber::normalize('12345'));
         $this->assertNull(PhoneNumber::normalize(''));
     }
+
+    public function test_mask_hides_middle_digits(): void
+    {
+        $this->assertSame('+234803****567', PhoneNumber::mask('+2348031234567'));
+    }
 }

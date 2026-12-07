@@ -43,7 +43,7 @@ class PhoneVerificationController extends Controller
         try {
             $this->otp->send($user->phone, OtpPurpose::Verify);
         } catch (OtpThrottledException $e) {
-            return back()->withErrors(['code' => "Please wait {$e->retryAfterSeconds} seconds before requesting a new code."]);
+            return back()->withErrors(['code' => "Please wait {$e->humanRetryAfter()} before requesting a new code."]);
         }
 
         return back()->with('status', 'code-sent');
