@@ -5,8 +5,9 @@ namespace App\Modules\Identity\Otp;
 use App\Modules\Identity\Contracts\SmsProvider;
 use App\Modules\Identity\Enums\OtpPurpose;
 use App\Modules\Identity\Models\PhoneOtp;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\RateLimiter;
 
 final class OtpService
 {
@@ -22,27 +23,29 @@ final class OtpService
     {
         $key = "otp-send:{$purpose->value}:{$phone}";
 
-        if (RateLimiter::tooManyAttempts($key, 1)) {
-            throw new OtpThrottledException(RateLimiter::availableIn($key));
-        }
+        $expiresAt = now()->addSeconds(self::RESEND_SECONDS)->getTimestamp();
 
-        RateLimiter::hit($key, self::RESEND_SECONDS);
+        if (! Cache::add($key, $expiresAt, self::RESEND_SECONDS)) {
+            throw new OtpThrottledException(max(1, (int) Cache::get($key) - now()->getTimestamp()));
+        }
 
         $code = str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
 
-        PhoneOtp::query()
-            ->where('phone', $phone)
-            ->where('purpose', $purpose->value)
-            ->whereNull('consumed_at')
-            ->update(['consumed_at' => now()]);
+        DB::transaction(function () use ($phone, $purpose, $code): void {
+            PhoneOtp::query()
+                ->where('phone', $phone)
+                ->where('purpose', $purpose->value)
+                ->whereNull('consumed_at')
+                ->update(['consumed_at' => now()]);
 
-        PhoneOtp::create([
-            'phone' => $phone,
-            'purpose' => $purpose,
-            'code_hash' => Hash::make($code),
-            'attempts' => 0,
-            'expires_at' => now()->addMinutes(self::TTL_MINUTES),
-        ]);
+            PhoneOtp::create([
+                'phone' => $phone,
+                'purpose' => $purpose,
+                'code_hash' => Hash::make($code),
+                'attempts' => 0,
+                'expires_at' => now()->addMinutes(self::TTL_MINUTES),
+            ]);
+        });
 
         $this->sms->send($phone, "Your verification code is {$code}. It expires in ".self::TTL_MINUTES.' minutes.');
     }
@@ -57,18 +60,29 @@ final class OtpService
             ->latest('id')
             ->first();
 
-        if ($otp === null || $otp->attempts >= self::MAX_ATTEMPTS) {
+        if ($otp === null) {
             return false;
         }
 
-        $otp->increment('attempts');
+        $claimed = PhoneOtp::query()
+            ->whereKey($otp->id)
+            ->whereNull('consumed_at')
+            ->where('attempts', '<', self::MAX_ATTEMPTS)
+            ->increment('attempts');
+
+        if ($claimed === 0) {
+            return false;
+        }
 
         if (! Hash::check($code, $otp->code_hash)) {
             return false;
         }
 
-        $otp->update(['consumed_at' => now()]);
+        $consumed = PhoneOtp::query()
+            ->whereKey($otp->id)
+            ->whereNull('consumed_at')
+            ->update(['consumed_at' => now()]);
 
-        return true;
+        return $consumed === 1;
     }
 }
