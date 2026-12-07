@@ -45,15 +45,20 @@ class PasswordResetController extends Controller
             }
         }
 
+        $request->session()->put('password_reset_phone', $phone);
+
         return redirect()
-            ->route('password.reset', ['phone' => $phone])
+            ->route('password.reset')
             ->with('status', 'If an account exists for this number, we sent a code by SMS.');
     }
 
-    public function edit(Request $request): Response
+    public function edit(Request $request): Response|RedirectResponse
     {
+        if (! is_string($request->session()->get('password_reset_phone'))) {
+            return redirect()->route('password.request');
+        }
+
         return Inertia::render('auth/reset-password', [
-            'phone' => (string) $request->query('phone', ''),
             'status' => $request->session()->get('status'),
             'passwordRules' => Password::defaults()->toPasswordRulesString(),
         ]);
@@ -62,12 +67,12 @@ class PasswordResetController extends Controller
     public function update(Request $request): RedirectResponse
     {
         $validated = $request->validate([
-            'phone' => ['required', 'string'],
             'code' => ['required', 'digits:6'],
             'password' => ['required', 'string', Password::defaults(), 'confirmed'],
         ]);
 
-        $phone = PhoneNumber::normalize($validated['phone']);
+        $sessionPhone = $request->session()->get('password_reset_phone');
+        $phone = is_string($sessionPhone) ? PhoneNumber::normalize($sessionPhone) : null;
         $user = $phone === null ? null : User::where('phone', $phone)->first();
 
         // Always verify (even for unknown users) to equalize timing.
@@ -82,6 +87,8 @@ class PasswordResetController extends Controller
             'phone_verified_at' => $user->phone_verified_at ?? now(),
             'remember_token' => Str::random(60),
         ])->save();
+
+        $request->session()->forget('password_reset_phone');
 
         DB::table(config('session.table', 'sessions'))->where('user_id', $user->id)->delete();
 

@@ -8,12 +8,11 @@ import { Spinner } from '@/components/ui/spinner';
 import { update } from '@/routes/password';
 
 type Props = {
-    phone: string;
     status?: string;
     passwordRules: string;
 };
 
-export default function ResetPassword({ phone, status, passwordRules }: Props) {
+export default function ResetPassword({ status, passwordRules }: Props) {
     return (
         <>
             <Head title="Reset password" />
@@ -31,7 +30,6 @@ export default function ResetPassword({ phone, status, passwordRules }: Props) {
             >
                 {({ processing, errors }) => (
                     <div className="grid gap-6">
-                        <input type="hidden" name="phone" value={phone} />
                         <div className="grid gap-2">
                             <Label htmlFor="code">6-digit code</Label>
                             <Input
@@ -44,7 +42,6 @@ export default function ResetPassword({ phone, status, passwordRules }: Props) {
                                 autoFocus
                             />
                             <InputError message={errors.code} />
-                            <InputError message={errors.phone} />
                         </div>
                         <div className="grid gap-2">
                             <Label htmlFor="password">New password</Label>

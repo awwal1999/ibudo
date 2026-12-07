@@ -23,7 +23,8 @@ class PhonePasswordResetTest extends TestCase
         User::factory()->create(['phone' => '+2348031234567']);
 
         $this->post(route('password.email'), ['phone' => '08031234567'])
-            ->assertRedirect(route('password.reset', ['phone' => '+2348031234567']));
+            ->assertRedirect(route('password.reset'))
+            ->assertSessionHas('password_reset_phone', '+2348031234567');
 
         $this->assertNotNull($this->sms->lastCodeFor('+2348031234567'));
     }
@@ -31,7 +32,8 @@ class PhonePasswordResetTest extends TestCase
     public function test_unknown_phone_gets_same_response_without_sms(): void
     {
         $this->post(route('password.email'), ['phone' => '08031234567'])
-            ->assertRedirect(route('password.reset', ['phone' => '+2348031234567']));
+            ->assertRedirect(route('password.reset'))
+            ->assertSessionHas('password_reset_phone', '+2348031234567');
 
         $this->assertSame([], $this->sms->sent);
     }
@@ -43,7 +45,6 @@ class PhonePasswordResetTest extends TestCase
         $code = (string) $this->sms->lastCodeFor($user->phone);
 
         $this->post(route('password.update'), [
-            'phone' => '+2348031234567',
             'code' => $code,
             'password' => 'new-password-123',
             'password_confirmation' => 'new-password-123',
@@ -52,6 +53,19 @@ class PhonePasswordResetTest extends TestCase
         $user->refresh();
         $this->assertTrue(Hash::check('new-password-123', $user->password));
         $this->assertTrue($user->hasVerifiedPhone());
+        $this->assertNull(session('password_reset_phone'));
+    }
+
+    public function test_reset_screen_without_session_phone_redirects_to_request(): void
+    {
+        $this->get(route('password.reset'))->assertRedirect(route('password.request'));
+    }
+
+    public function test_reset_screen_renders_with_session_phone(): void
+    {
+        $this->withSession(['password_reset_phone' => '+2348031234567'])
+            ->get(route('password.reset'))
+            ->assertOk();
     }
 
     public function test_invalid_code_is_rejected(): void
@@ -61,7 +75,6 @@ class PhonePasswordResetTest extends TestCase
         $code = (string) $this->sms->lastCodeFor($user->phone);
 
         $this->post(route('password.update'), [
-            'phone' => '+2348031234567',
             'code' => $code === '000000' ? '111111' : '000000',
             'password' => 'new-password-123',
             'password_confirmation' => 'new-password-123',
@@ -84,7 +97,7 @@ class PhonePasswordResetTest extends TestCase
         $firstStatus = session('status');
         $second = $this->post(route('password.email'), ['phone' => '08031234567']);
 
-        $second->assertRedirect(route('password.reset', ['phone' => '+2348031234567']));
+        $second->assertRedirect(route('password.reset'));
         $second->assertSessionHasNoErrors();
         $this->assertNotNull($firstStatus);
         $this->assertSame($firstStatus, session('status'));
@@ -94,9 +107,9 @@ class PhonePasswordResetTest extends TestCase
     public function test_repeated_send_for_unknown_phone_is_identical(): void
     {
         $this->post(route('password.email'), ['phone' => '08031234567'])
-            ->assertRedirect(route('password.reset', ['phone' => '+2348031234567']));
+            ->assertRedirect(route('password.reset'));
         $this->post(route('password.email'), ['phone' => '08031234567'])
-            ->assertRedirect(route('password.reset', ['phone' => '+2348031234567']))
+            ->assertRedirect(route('password.reset'))
             ->assertSessionHasNoErrors();
     }
 
@@ -120,9 +133,16 @@ class PhonePasswordResetTest extends TestCase
         $this->assertSame(0, DB::table('sessions')->where('user_id', $user->id)->count());
     }
 
-    public function test_unknown_phone_update_fails(): void
+    public function test_update_without_session_phone_fails_generically(): void
     {
         $this->post(route('password.update'), $this->resetPayload('123456'))
+            ->assertSessionHasErrors('code');
+    }
+
+    public function test_unknown_phone_update_fails(): void
+    {
+        $this->withSession(['password_reset_phone' => '+2348031234567'])
+            ->post(route('password.update'), $this->resetPayload('123456'))
             ->assertSessionHasErrors('code');
     }
 
@@ -170,14 +190,14 @@ class PhonePasswordResetTest extends TestCase
 
     public function test_array_inputs_yield_validation_errors_on_update(): void
     {
-        $this->post(route('password.update'), $this->resetPayload('123456', 'new-password-123', ['x'], ['x']))
-            ->assertSessionHasErrors(['code', 'phone']);
+        $this->withSession(['password_reset_phone' => '+2348031234567'])
+            ->post(route('password.update'), $this->resetPayload('123456', 'new-password-123', ['x']))
+            ->assertSessionHasErrors('code');
     }
 
-    private function resetPayload(string $code, string $password = 'new-password-123', mixed $codeOverride = null, mixed $phone = '+2348031234567'): array
+    private function resetPayload(string $code, string $password = 'new-password-123', mixed $codeOverride = null): array
     {
         return [
-            'phone' => $phone,
             'code' => $codeOverride ?? $code,
             'password' => $password,
             'password_confirmation' => $password,
