@@ -23,6 +23,13 @@ class MoneyTest extends TestCase
         Money::of(100, 'naira');
     }
 
+    public function test_it_rejects_currency_with_trailing_newline(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+
+        Money::of(100, "NGN\n");
+    }
+
     public function test_add_and_subtract(): void
     {
         $a = Money::of(1000, 'NGN');

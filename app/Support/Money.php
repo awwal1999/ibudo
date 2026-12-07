@@ -13,7 +13,7 @@ final readonly class Money
 
     public static function of(int $amount, string $currency): self
     {
-        if (preg_match('/^[A-Z]{3}$/', $currency) !== 1) {
+        if (preg_match('/^[A-Z]{3}\z/', $currency) !== 1) {
             throw new InvalidArgumentException("Invalid currency [{$currency}].");
         }
 
