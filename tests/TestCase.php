@@ -2,11 +2,23 @@
 
 namespace Tests;
 
+use App\Modules\Identity\Contracts\SmsProvider;
 use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
 use Laravel\Fortify\Features;
+use Tests\Fakes\FakeSmsProvider;
 
 abstract class TestCase extends BaseTestCase
 {
+    protected FakeSmsProvider $sms;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->sms = new FakeSmsProvider;
+        $this->app->instance(SmsProvider::class, $this->sms);
+    }
+
     protected function skipUnlessFortifyHas(string $feature, ?string $message = null): void
     {
         if (! Features::enabled($feature)) {
