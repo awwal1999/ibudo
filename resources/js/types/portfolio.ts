@@ -20,3 +20,14 @@ export type UnitRow = {
     id: number;
     label: string;
 };
+
+export type TenantSummary = {
+    id: number;
+    name: string;
+    phone: string;
+    has_account: boolean;
+};
+
+export type TenantDetail = TenantSummary & {
+    email: string | null;
+};

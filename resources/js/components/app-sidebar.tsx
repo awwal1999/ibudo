@@ -1,5 +1,5 @@
 import { Link, usePage } from '@inertiajs/react';
-import { Building2, LayoutGrid } from 'lucide-react';
+import { Building2, LayoutGrid, Users } from 'lucide-react';
 import AppLogo from '@/components/app-logo';
 import { NavMain } from '@/components/nav-main';
 import { NavUser } from '@/components/nav-user';
@@ -14,6 +14,7 @@ import {
 } from '@/components/ui/sidebar';
 import { dashboard } from '@/routes';
 import { index as propertiesIndex } from '@/routes/properties';
+import { index as tenantsIndex } from '@/routes/tenants';
 import type { Auth, NavItem } from '@/types';
 
 export function AppSidebar() {
@@ -28,6 +29,11 @@ export function AppSidebar() {
             title: 'Properties',
             href: propertiesIndex(),
             icon: Building2,
+        });
+        mainNavItems.push({
+            title: 'Tenants',
+            href: tenantsIndex(),
+            icon: Users,
         });
     }
 
