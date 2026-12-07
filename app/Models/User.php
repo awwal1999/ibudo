@@ -2,7 +2,9 @@
 
 namespace App\Models;
 
+use App\Modules\Identity\Enums\Role;
 use Database\Factories\UserFactory;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -10,6 +12,7 @@ use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Illuminate\Support\Carbon;
 use Laravel\Fortify\TwoFactorAuthenticatable;
+use Spatie\Permission\Traits\HasRoles;
 
 /**
  * @property int $id
@@ -32,7 +35,33 @@ use Laravel\Fortify\TwoFactorAuthenticatable;
 class User extends Authenticatable
 {
     /** @use HasFactory<UserFactory> */
-    use HasFactory, Notifiable, TwoFactorAuthenticatable;
+    use HasFactory, HasRoles, Notifiable, TwoFactorAuthenticatable;
+
+    public function activeRole(): ?Role
+    {
+        $held = $this->getRoleNames();
+
+        if ($this->active_role !== null && $held->contains($this->active_role)) {
+            return Role::from($this->active_role);
+        }
+
+        foreach (Role::cases() as $role) {
+            if ($held->contains($role->value)) {
+                return $role;
+            }
+        }
+
+        return null;
+    }
+
+    public function switchRole(Role $role): void
+    {
+        if (! $this->hasRole($role->value)) {
+            throw new AuthorizationException("User does not hold role [{$role->value}].");
+        }
+
+        $this->forceFill(['active_role' => $role->value])->save();
+    }
 
     /**
      * Get the attributes that should be cast.

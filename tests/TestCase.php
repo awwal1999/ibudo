@@ -3,12 +3,17 @@
 namespace Tests;
 
 use App\Modules\Identity\Contracts\SmsProvider;
+use Database\Seeders\RolesSeeder;
 use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
 use Laravel\Fortify\Features;
 use Tests\Fakes\FakeSmsProvider;
 
 abstract class TestCase extends BaseTestCase
 {
+    protected $seed = true;
+
+    protected $seeder = RolesSeeder::class;
+
     protected FakeSmsProvider $sms;
 
     protected function setUp(): void

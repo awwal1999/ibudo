@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Identity\Http\Controllers\ActiveRoleController;
 use App\Modules\Identity\Http\Controllers\PasswordResetController;
 use App\Modules\Identity\Http\Controllers\PhoneVerificationController;
 use Illuminate\Support\Facades\Route;
@@ -23,4 +24,8 @@ Route::middleware('guest')->group(function () {
     Route::post('reset-password', [PasswordResetController::class, 'update'])
         ->middleware('throttle:10,1')
         ->name('password.update');
+});
+
+Route::middleware(['auth', 'phone.verified'])->group(function () {
+    Route::put('active-role', [ActiveRoleController::class, 'update'])->name('active-role.update');
 });

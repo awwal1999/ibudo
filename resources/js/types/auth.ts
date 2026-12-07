@@ -15,6 +15,8 @@ export type User = {
 
 export type Auth = {
     user: User;
+    roles: string[];
+    activeRole: string | null;
 };
 
 export type TwoFactorSetupData = {
