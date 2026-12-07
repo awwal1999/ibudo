@@ -3254,7 +3254,7 @@ class LeaseTest extends TestCase
         [$landlord, $unit, $tenant] = $this->setUpLandlord();
 
         $this->actingAs($landlord->owner)->post(route('leases.store'), $this->payload($unit, $tenant, [
-            'ends_on' => '2026-12-31', 'period' => 'weekly', 'rent' => '12.345',
+            'ends_on' => '2026-12-31', 'period' => 'weekly', 'rent' => '1,5',
         ]))->assertSessionHasErrors(['ends_on', 'period', 'rent']);
     }
 
@@ -3790,23 +3790,17 @@ class LeasePolicy
 namespace App\Modules\Tenancy\Http\Requests;
 
 use App\Modules\Tenancy\Enums\LeasePeriod;
+use App\Support\Money;
+use Closure;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
+use InvalidArgumentException;
 
 class LeaseRequest extends FormRequest
 {
     public function authorize(): bool
     {
         return true; // Authorization happens in the controller via policies.
-    }
-
-    protected function prepareForValidation(): void
-    {
-        $rent = $this->input('rent');
-
-        if (is_string($rent)) {
-            $this->merge(['rent' => str_replace([',', ' '], '', trim($rent))]);
-        }
     }
 
     /**
@@ -3820,18 +3814,22 @@ class LeaseRequest extends FormRequest
             'starts_on' => ['required', 'date_format:Y-m-d'],
             'ends_on' => ['required', 'date_format:Y-m-d', 'after:starts_on'],
             'period' => ['required', Rule::enum(LeasePeriod::class)],
-            'rent' => ['required', 'string', 'regex:/^\d{1,15}(\.\d{1,2})?$/', 'not_regex:/^0+(\.0{1,2})?$/'],
-        ];
-    }
+            'rent' => [
+                'required', 'string',
+                function (string $attribute, mixed $value, Closure $fail): void {
+                    try {
+                        $amount = Money::fromDecimal((string) $value, 'NGN');
+                    } catch (InvalidArgumentException) {
+                        $fail('Enter an amount in naira, e.g. 1,200,000 or 1200000.50.');
 
-    /**
-     * @return array<string, string>
-     */
-    public function messages(): array
-    {
-        return [
-            'rent.regex' => 'Enter an amount in naira, e.g. 1,200,000 or 1200000.50.',
-            'rent.not_regex' => 'Rent must be more than zero.',
+                        return;
+                    }
+
+                    if ($amount->amount <= 0) {
+                        $fail('Rent must be more than zero.');
+                    }
+                },
+            ],
         ];
     }
 }
