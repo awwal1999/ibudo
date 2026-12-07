@@ -62,4 +62,42 @@ class RegistrationTest extends TestCase
 
         $this->assertGuest();
     }
+
+    public function test_email_is_lowercased_on_registration(): void
+    {
+        $this->post(route('register.store'), [
+            'name' => 'Ada Obi',
+            'phone' => '08031234567',
+            'email' => 'Ada@Example.COM',
+            'password' => 'password',
+            'password_confirmation' => 'password',
+        ]);
+
+        $this->assertSame('ada@example.com', User::firstOrFail()->email);
+    }
+
+    public function test_email_uniqueness_is_case_insensitive(): void
+    {
+        User::factory()->create(['email' => 'a@x.com']);
+
+        $this->post(route('register.store'), [
+            'name' => 'Ada Obi',
+            'phone' => '08031234567',
+            'email' => 'A@x.com',
+            'password' => 'password',
+            'password_confirmation' => 'password',
+        ])->assertSessionHasErrors('email');
+    }
+
+    public function test_array_phone_yields_validation_error(): void
+    {
+        $this->post(route('register.store'), [
+            'name' => 'Ada Obi',
+            'phone' => ['x'],
+            'password' => 'password',
+            'password_confirmation' => 'password',
+        ])->assertSessionHasErrors('phone');
+
+        $this->assertGuest();
+    }
 }

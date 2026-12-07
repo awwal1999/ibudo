@@ -7,6 +7,7 @@ use App\Concerns\ProfileValidationRules;
 use App\Models\User;
 use App\Modules\Identity\Support\PhoneNumber;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Laravel\Fortify\Contracts\CreatesNewUsers;
 
@@ -19,8 +20,13 @@ class CreateNewUser implements CreatesNewUsers
      */
     public function create(array $input): User
     {
-        $input['phone'] = PhoneNumber::normalize($input['phone'] ?? '') ?? ($input['phone'] ?? '');
+        $rawPhone = is_string($input['phone'] ?? null) ? $input['phone'] : '';
+        $input['phone'] = PhoneNumber::normalize($rawPhone) ?? $rawPhone;
         $input['email'] = ($input['email'] ?? '') === '' ? null : $input['email'];
+
+        if (is_string($input['email'])) {
+            $input['email'] = Str::lower($input['email']);
+        }
 
         Validator::make($input, [
             ...$this->profileRules(),

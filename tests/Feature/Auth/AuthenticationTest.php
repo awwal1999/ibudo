@@ -78,4 +78,46 @@ class AuthenticationTest extends TestCase
             'password' => 'wrong-password',
         ])->assertTooManyRequests();
     }
+
+    public function test_rate_limit_applies_across_phone_formats(): void
+    {
+        User::factory()->create(['phone' => '+2348031234567']);
+
+        RateLimiter::increment(md5('login'.implode('|', ['+2348031234567', '127.0.0.1'])), amount: 5);
+
+        $this->post(route('login.store'), [
+            'phone' => '0803 123 4567',
+            'password' => 'wrong-password',
+        ])->assertTooManyRequests();
+    }
+
+    public function test_unknown_phone_cannot_login(): void
+    {
+        $this->post(route('login.store'), [
+            'phone' => '08039999999',
+            'password' => 'password',
+        ]);
+
+        $this->assertGuest();
+    }
+
+    public function test_unparseable_phone_cannot_login(): void
+    {
+        $this->post(route('login.store'), [
+            'phone' => 'abc',
+            'password' => 'password',
+        ]);
+
+        $this->assertGuest();
+    }
+
+    public function test_array_phone_does_not_error_and_cannot_login(): void
+    {
+        $this->post(route('login.store'), [
+            'phone' => ['x'],
+            'password' => 'password',
+        ])->assertStatus(302);
+
+        $this->assertGuest();
+    }
 }

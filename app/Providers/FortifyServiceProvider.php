@@ -86,7 +86,9 @@ class FortifyServiceProvider extends ServiceProvider
         });
 
         RateLimiter::for('login', function (Request $request) {
-            $throttleKey = Str::transliterate(Str::lower($request->input(Fortify::username())).'|'.$request->ip());
+            $input = $request->input(Fortify::username());
+            $phone = is_string($input) ? (PhoneNumber::normalize($input) ?? Str::lower($input)) : '';
+            $throttleKey = Str::transliterate($phone.'|'.$request->ip());
 
             return Limit::perMinute(5)->by($throttleKey);
         });
@@ -96,17 +98,26 @@ class FortifyServiceProvider extends ServiceProvider
     private function configureAuthentication(): void
     {
         Fortify::authenticateUsing(function (Request $request): ?User {
-            $phone = PhoneNumber::normalize((string) $request->input('phone'));
+            $rawPhone = $request->input('phone');
+            $password = $request->input('password');
+            $phone = is_string($rawPhone) ? PhoneNumber::normalize($rawPhone) : null;
+            $user = $phone !== null ? User::where('phone', $phone)->first() : null;
 
-            if ($phone === null) {
+            if ($user === null || ! is_string($password)) {
+                // Equalize timing so unknown phones are not distinguishable.
+                Hash::check(is_string($password) ? $password : '', self::dummyHash());
+
                 return null;
             }
 
-            $user = User::where('phone', $phone)->first();
-
-            return $user !== null && Hash::check((string) $request->input('password'), $user->password)
-                ? $user
-                : null;
+            return Hash::check($password, $user->password) ? $user : null;
         });
+    }
+
+    private static function dummyHash(): string
+    {
+        static $hash = null;
+
+        return $hash ??= Hash::make('dummy-password');
     }
 }
