@@ -78,13 +78,19 @@ final readonly class Money implements JsonSerializable
      */
     public static function fromDecimal(string $value, string $currency): self
     {
-        $normalized = str_replace([',', ' '], '', trim($value));
+        $trimmed = trim($value);
 
-        if (preg_match('/^(\d{1,15})(?:\.(\d{1,2}))?\z/', $normalized, $matches) !== 1) {
+        if (preg_match('/^(\d{1,3}(?:,\d{3})+|\d{1,15})(?:\.(\d{1,2}))?\z/', $trimmed, $matches) !== 1) {
             throw new InvalidArgumentException("Invalid amount [{$value}].");
         }
 
-        $minor = ((int) $matches[1]) * 100 + (int) str_pad($matches[2] ?? '', 2, '0');
+        $integer = str_replace(',', '', $matches[1]);
+
+        if (strlen($integer) > 15) {
+            throw new InvalidArgumentException("Invalid amount [{$value}].");
+        }
+
+        $minor = ((int) $integer) * 100 + (int) str_pad($matches[2] ?? '', 2, '0');
 
         return self::of($minor, $currency);
     }

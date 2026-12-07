@@ -70,11 +70,14 @@ class MoneyTest extends TestCase
         $this->assertSame(120000050, Money::fromDecimal('1,200,000.5', 'NGN')->amount);
         $this->assertSame(9905, Money::fromDecimal(' 99.05 ', 'NGN')->amount);
         $this->assertSame('NGN', Money::fromDecimal('1', 'NGN')->currency);
+        $this->assertSame(123400, Money::fromDecimal('1,234', 'NGN')->amount);
+        $this->assertSame(99999999999999900, Money::fromDecimal('999,999,999,999,999', 'NGN')->amount);
+        $this->assertSame(1234500, Money::fromDecimal('12345', 'NGN')->amount);
     }
 
     public function test_from_decimal_rejects_bad_input(): void
     {
-        foreach (['', 'abc', '1.234', '-5', '1e5', '12.'] as $bad) {
+        foreach (['', 'abc', '1.234', '-5', '1e5', '12.', '1,5', '1,2,3', '1 000', '12,34.00', '.5', '1234567890123456'] as $bad) {
             try {
                 Money::fromDecimal($bad, 'NGN');
                 $this->fail("Accepted [{$bad}]");
