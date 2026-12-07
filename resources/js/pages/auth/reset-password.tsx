@@ -8,54 +8,54 @@ import { Spinner } from '@/components/ui/spinner';
 import { update } from '@/routes/password';
 
 type Props = {
-    token: string;
-    email: string;
+    phone: string;
+    status?: string;
     passwordRules: string;
 };
 
-export default function ResetPassword({ token, email, passwordRules }: Props) {
+export default function ResetPassword({ phone, status, passwordRules }: Props) {
     return (
         <>
             <Head title="Reset password" />
 
+            {status && (
+                <div className="mb-4 text-center text-sm font-medium text-green-600">
+                    {status}
+                </div>
+            )}
+
             <Form
                 {...update.form()}
-                transform={(data) => ({ ...data, token, email })}
                 resetOnSuccess={['password', 'password_confirmation']}
+                className="flex flex-col gap-6"
             >
                 {({ processing, errors }) => (
                     <div className="grid gap-6">
+                        <input type="hidden" name="phone" value={phone} />
                         <div className="grid gap-2">
-                            <Label htmlFor="email">Email</Label>
+                            <Label htmlFor="code">6-digit code</Label>
                             <Input
-                                id="email"
-                                type="email"
-                                name="email"
-                                autoComplete="email"
-                                value={email}
-                                className="mt-1 block w-full"
-                                readOnly
+                                id="code"
+                                name="code"
+                                inputMode="numeric"
+                                autoComplete="one-time-code"
+                                maxLength={6}
+                                required
+                                autoFocus
                             />
-                            <InputError
-                                message={errors.email}
-                                className="mt-2"
-                            />
+                            <InputError message={errors.code} />
                         </div>
-
                         <div className="grid gap-2">
-                            <Label htmlFor="password">Password</Label>
+                            <Label htmlFor="password">New password</Label>
                             <PasswordInput
                                 id="password"
                                 name="password"
                                 autoComplete="new-password"
-                                className="mt-1 block w-full"
-                                autoFocus
-                                placeholder="Password"
                                 passwordrules={passwordRules}
+                                required
                             />
                             <InputError message={errors.password} />
                         </div>
-
                         <div className="grid gap-2">
                             <Label htmlFor="password_confirmation">
                                 Confirm password
@@ -64,21 +64,17 @@ export default function ResetPassword({ token, email, passwordRules }: Props) {
                                 id="password_confirmation"
                                 name="password_confirmation"
                                 autoComplete="new-password"
-                                className="mt-1 block w-full"
-                                placeholder="Confirm password"
                                 passwordrules={passwordRules}
+                                required
                             />
                             <InputError
                                 message={errors.password_confirmation}
-                                className="mt-2"
                             />
                         </div>
-
                         <Button
                             type="submit"
-                            className="mt-4 w-full"
+                            className="w-full"
                             disabled={processing}
-                            data-test="reset-password-button"
                         >
                             {processing && <Spinner />}
                             Reset password
@@ -92,5 +88,5 @@ export default function ResetPassword({ token, email, passwordRules }: Props) {
 
 ResetPassword.layout = {
     title: 'Reset password',
-    description: 'Please enter your new password below',
+    description: 'Enter the code we sent by SMS and choose a new password',
 };
