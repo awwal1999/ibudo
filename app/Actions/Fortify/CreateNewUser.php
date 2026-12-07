@@ -7,6 +7,7 @@ use App\Concerns\ProfileValidationRules;
 use App\Models\User;
 use App\Modules\Identity\Enums\Role;
 use App\Modules\Identity\Support\PhoneNumber;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
@@ -37,16 +38,18 @@ class CreateNewUser implements CreatesNewUsers
             'phone.phone' => 'Enter a valid Nigerian phone number.',
         ])->validate();
 
-        $user = User::create([
-            'name' => $input['name'],
-            'phone' => $input['phone'],
-            'email' => $input['email'],
-            'password' => $input['password'],
-        ]);
+        return DB::transaction(function () use ($input) {
+            $user = User::create([
+                'name' => $input['name'],
+                'phone' => $input['phone'],
+                'email' => $input['email'],
+                'password' => $input['password'],
+            ]);
 
-        $user->assignRole(Role::Landlord->value);
-        $user->switchRole(Role::Landlord);
+            $user->assignRole(Role::Landlord->value);
+            $user->switchRole(Role::Landlord);
 
-        return $user;
+            return $user;
+        });
     }
 }

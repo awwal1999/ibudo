@@ -42,7 +42,11 @@ class User extends Authenticatable
         $held = $this->getRoleNames();
 
         if ($this->active_role !== null && $held->contains($this->active_role)) {
-            return Role::from($this->active_role);
+            $active = Role::tryFrom($this->active_role);
+
+            if ($active !== null) {
+                return $active;
+            }
         }
 
         foreach (Role::cases() as $role) {

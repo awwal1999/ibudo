@@ -24,12 +24,22 @@ class RolesTest extends TestCase
         $user = User::firstOrFail();
         $this->assertTrue($user->hasRole(Role::Landlord->value));
         $this->assertSame(Role::Landlord, $user->activeRole());
+        $this->assertSame('landlord', $user->active_role);
     }
 
     public function test_active_role_falls_back_to_first_held_role(): void
     {
         $user = User::factory()->create();
         $user->assignRole(Role::Tenant->value);
+
+        $this->assertSame(Role::Tenant, $user->activeRole());
+    }
+
+    public function test_stale_active_role_falls_back_to_held_role(): void
+    {
+        $user = User::factory()->create();
+        $user->assignRole(Role::Tenant->value);
+        $user->forceFill(['active_role' => 'landlord'])->save();
 
         $this->assertSame(Role::Tenant, $user->activeRole());
     }
@@ -54,6 +64,29 @@ class RolesTest extends TestCase
         $this->actingAs($user)
             ->put(route('active-role.update'), ['role' => 'super_admin'])
             ->assertForbidden();
+    }
+
+    public function test_forbidden_switch_leaves_active_role_unchanged(): void
+    {
+        $user = User::factory()->create();
+        $user->assignRole(Role::Tenant->value);
+        $user->switchRole(Role::Tenant);
+
+        $this->actingAs($user)
+            ->put(route('active-role.update'), ['role' => 'super_admin'])
+            ->assertForbidden();
+
+        $this->assertSame('tenant', $user->fresh()->active_role);
+    }
+
+    public function test_invalid_role_value_is_rejected(): void
+    {
+        $user = User::factory()->create();
+        $user->assignRole(Role::Tenant->value);
+
+        $this->actingAs($user)
+            ->put(route('active-role.update'), ['role' => 'nope'])
+            ->assertSessionHasErrors('role');
     }
 
     public function test_roles_are_shared_with_frontend(): void
