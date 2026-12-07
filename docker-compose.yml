@@ -2,7 +2,7 @@ services:
   pgsql:
     image: postgres:17
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     environment:
       POSTGRES_DB: landlord
       POSTGRES_USER: landlord

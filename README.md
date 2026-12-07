@@ -17,6 +17,8 @@ Roles are created by a data migration (`php artisan migrate`), not by the seeder
 
 Seeded login (`db:seed`): phone `08000000001` (`+2348000000001`), password `password`.
 
+The `landlord_testing` DB init script only runs on a fresh volume; run `docker compose down -v` to recreate it.
+
 SMS codes are written to `storage/logs/laravel.log` locally (`SMS_DRIVER=log`).
 
 ## Checks
