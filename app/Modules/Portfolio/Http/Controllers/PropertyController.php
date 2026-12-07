@@ -63,7 +63,7 @@ class PropertyController extends Controller
 
         return Inertia::render('properties/show', [
             'property' => $this->detail($property),
-            'units' => $property->units()->orderBy('label')->get()->map(fn (Unit $unit) => $this->unitRow($unit)),
+            'units' => $property->units()->with('activeLease.tenant')->orderBy('label')->get()->map(fn (Unit $unit) => $this->unitRow($unit)),
         ]);
     }
 
@@ -126,10 +126,15 @@ class PropertyController extends Controller
     }
 
     /**
-     * @return array{id: int, label: string}
+     * @return array{id: int, label: string, occupied: bool, tenant_name: string|null}
      */
     private function unitRow(Unit $unit): array
     {
-        return ['id' => $unit->id, 'label' => $unit->label];
+        return [
+            'id' => $unit->id,
+            'label' => $unit->label,
+            'occupied' => $unit->activeLease !== null,
+            'tenant_name' => $unit->activeLease?->tenant->name,
+        ];
     }
 }

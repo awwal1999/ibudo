@@ -4,7 +4,9 @@ namespace App\Modules\Tenancy\Http\Controllers;
 
 use App\Http\Controllers\Controller;
 use App\Modules\Portfolio\Access\CurrentLandlord;
+use App\Modules\Tenancy\Enums\LeaseStatus;
 use App\Modules\Tenancy\Http\Requests\TenantRequest;
+use App\Modules\Tenancy\Models\Lease;
 use App\Modules\Tenancy\Models\Tenant;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\Gate;
@@ -57,7 +59,24 @@ class TenantController extends Controller
     {
         Gate::authorize('view', $tenant);
 
-        return Inertia::render('tenants/show', ['tenant' => $this->detail($tenant)]);
+        return Inertia::render('tenants/show', [
+            'tenant' => $this->detail($tenant),
+            'leases' => $tenant->leases()
+                ->with('unit.property')
+                ->orderByDesc('starts_on')
+                ->get()
+                ->map(fn (Lease $lease) => [
+                    'id' => $lease->id,
+                    'unit_label' => $lease->unit->label,
+                    'property_name' => $lease->unit->property->name,
+                    'starts_on' => $lease->starts_on->toDateString(),
+                    'ends_on' => $lease->ends_on->toDateString(),
+                    'period_label' => $lease->period->label(),
+                    'rent' => $lease->rent,
+                    'status' => $lease->status->value,
+                    'can_end' => $lease->status !== LeaseStatus::Ended,
+                ]),
+        ]);
     }
 
     public function edit(Tenant $tenant): Response
@@ -81,6 +100,10 @@ class TenantController extends Controller
     public function destroy(Tenant $tenant): RedirectResponse
     {
         Gate::authorize('delete', $tenant);
+
+        if ($tenant->leases()->exists()) {
+            return back()->withErrors(['tenant' => 'This tenant has lease history and cannot be deleted.']);
+        }
 
         $tenant->delete();
 

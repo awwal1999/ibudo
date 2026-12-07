@@ -19,6 +19,8 @@ export type PropertyDetail = {
 export type UnitRow = {
     id: number;
     label: string;
+    occupied: boolean;
+    tenant_name: string | null;
 };
 
 export type TenantSummary = {
@@ -31,3 +33,19 @@ export type TenantSummary = {
 export type TenantDetail = TenantSummary & {
     email: string | null;
 };
+
+export type Money = { amount: number; currency: string };
+
+export type LeaseRow = {
+    id: number;
+    unit_label: string;
+    property_name: string;
+    starts_on: string;
+    ends_on: string;
+    period_label: string;
+    rent: Money;
+    status: 'upcoming' | 'active' | 'ended';
+    can_end: boolean;
+};
+
+export type SelectOption = { id: number; label: string };

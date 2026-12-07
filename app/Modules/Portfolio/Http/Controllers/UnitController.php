@@ -54,6 +54,10 @@ class UnitController extends Controller
     {
         Gate::authorize('delete', $unit);
 
+        if ($unit->leases()->exists()) {
+            return back()->withErrors(['unit' => 'This unit has lease history and cannot be deleted.']);
+        }
+
         $propertyId = $unit->property_id;
         try {
             $unit->delete();

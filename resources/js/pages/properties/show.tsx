@@ -1,8 +1,10 @@
 import { Form, Head, Link } from '@inertiajs/react';
 import Heading from '@/components/heading';
 import InputError from '@/components/input-error';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { create as createLease } from '@/routes/leases';
 import { edit, index } from '@/routes/properties';
 import { store as storeUnit } from '@/routes/properties/units';
 import { edit as editUnit } from '@/routes/units';
@@ -36,6 +38,9 @@ export default function PropertiesShow({ property, units }: Props) {
                             <thead className="border-b text-muted-foreground">
                                 <tr>
                                     <th className="py-2 font-medium">Unit</th>
+                                    <th className="py-2 font-medium">
+                                        Occupancy
+                                    </th>
                                     <th className="py-2 font-medium" />
                                 </tr>
                             </thead>
@@ -44,6 +49,24 @@ export default function PropertiesShow({ property, units }: Props) {
                                     <tr key={unit.id} className="border-b">
                                         <td className="py-2 font-medium">
                                             {unit.label}
+                                        </td>
+                                        <td className="py-2">
+                                            {unit.occupied ? (
+                                                <Badge>
+                                                    {unit.tenant_name}
+                                                </Badge>
+                                            ) : (
+                                                <Link
+                                                    href={createLease({
+                                                        query: {
+                                                            unit_id: unit.id,
+                                                        },
+                                                    })}
+                                                    className="text-sm hover:underline"
+                                                >
+                                                    Vacant · add lease
+                                                </Link>
+                                            )}
                                         </td>
                                         <td className="py-2 text-right">
                                             <Link
