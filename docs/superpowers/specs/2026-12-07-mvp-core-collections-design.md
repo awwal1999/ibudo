@@ -214,7 +214,7 @@ Manager permission keys (initial): `tenants.view`, `tenants.create`, `tenants.ed
 
 ## 10. Testing
 
-- Pest. TDD for Billing, Ledger, Fees, allocation.
+- PHPUnit 12 (starter kit default). TDD for Billing, Ledger, Fees, allocation.
 - Invariants: every journal balances; sum of ledger equals displayed balances; allocation order; fee rounding; idempotent invoice generation and webhook processing (replay same webhook, no double credit).
 - Policy tests: manager scope and permission boundaries, tenant isolation, staff roles, impersonation limits.
 - Paystack adapter tested with recorded fixture payloads; HTTP faked.
