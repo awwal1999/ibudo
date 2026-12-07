@@ -4,28 +4,27 @@ namespace Database\Seeders;
 
 use App\Models\User;
 use App\Modules\Identity\Enums\Role;
-use Illuminate\Database\Console\Seeds\WithoutModelEvents;
 use Illuminate\Database\Seeder;
 
 class DatabaseSeeder extends Seeder
 {
-    use WithoutModelEvents;
-
-    /**
-     * Seed the application's database.
-     */
     public function run(): void
     {
         $this->call(RolesSeeder::class);
 
-        // User::factory(10)->create();
+        $user = User::firstOrCreate(
+            ['phone' => '+2348000000001'],
+            ['name' => 'Test Landlord', 'email' => 'test@example.com', 'password' => 'password'],
+        );
 
-        $user = User::factory()->create([
-            'name' => 'Test Landlord',
-            'phone' => '+2348000000001',
-            'active_role' => Role::Landlord->value,
-        ]);
+        if (! $user->hasVerifiedPhone()) {
+            $user->markPhoneAsVerified();
+        }
 
-        $user->assignRole(Role::Landlord->value);
+        if (! $user->hasRole(Role::Landlord->value)) {
+            $user->assignRole(Role::Landlord->value);
+        }
+
+        $user->switchRole(Role::Landlord);
     }
 }
