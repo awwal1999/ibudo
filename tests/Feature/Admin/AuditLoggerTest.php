@@ -57,4 +57,13 @@ class AuditLoggerTest extends TestCase
 
         $log->update(['action' => 'tampered']);
     }
+
+    public function test_audit_logs_cannot_be_deleted(): void
+    {
+        $log = app(AuditLogger::class)->record('system.event');
+
+        $this->expectException(LogicException::class);
+
+        $log->delete();
+    }
 }
