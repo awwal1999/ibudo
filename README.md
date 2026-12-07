@@ -9,9 +9,13 @@ Docs: `docs/superpowers/specs/` (design), `docs/superpowers/plans/` (implementat
 ```bash
 docker compose up -d          # Postgres 17 (landlord + landlord_testing)
 composer setup                # install, .env, key, migrate, npm build
-php artisan db:seed           # roles
+php artisan db:seed           # demo landlord user
 composer dev                  # app + vite + queue + logs
 ```
+
+Roles are created by a data migration (`php artisan migrate`), not by the seeder.
+
+Seeded login (`db:seed`): phone `08000000001` (`+2348000000001`), password `password`.
 
 SMS codes are written to `storage/logs/laravel.log` locally (`SMS_DRIVER=log`).
 

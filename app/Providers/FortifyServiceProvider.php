@@ -101,10 +101,13 @@ class FortifyServiceProvider extends ServiceProvider
         });
     }
 
+    /**
+     * Precomputed bcrypt (cost 12) of a throwaway string, used to equalize login timing.
+     */
+    private const DUMMY_HASH = '$2y$12$1jPy4eLD636gmUwOdmMjledHWbCfUhCTnlNDxfojkoCZlViEDijXW';
+
     private static function dummyHash(): string
     {
-        static $hash = null;
-
-        return $hash ??= Hash::make('dummy-password');
+        return self::DUMMY_HASH;
     }
 }
