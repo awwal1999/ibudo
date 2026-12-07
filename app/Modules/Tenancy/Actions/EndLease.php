@@ -10,10 +10,13 @@ final class EndLease
 {
     public function handle(Lease $lease): void
     {
-        if ($lease->status === LeaseStatus::Ended) {
+        $updated = Lease::query()->whereKey($lease->id)->where('status', '!=', LeaseStatus::Ended->value)
+            ->update(['status' => LeaseStatus::Ended->value, 'ended_at' => now()]);
+
+        if ($updated === 0) {
             throw new LogicException('This lease has already ended.');
         }
 
-        $lease->forceFill(['status' => LeaseStatus::Ended, 'ended_at' => now()])->save();
+        $lease->refresh();
     }
 }

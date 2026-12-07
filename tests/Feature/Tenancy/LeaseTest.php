@@ -98,6 +98,23 @@ class LeaseTest extends TestCase
             ['ended', 'upcoming'],
             Lease::orderBy('starts_on')->pluck('status')->map(fn (LeaseStatus $s) => $s->value)->all(),
         );
+        $this->assertNotNull(Lease::orderBy('starts_on')->first()->ended_at);
+    }
+
+    public function test_stale_lease_is_ended_so_same_day_renewal_succeeds(): void
+    {
+        [$landlord, $unit, $tenant] = $this->setUpLandlord();
+        $old = Lease::factory()->for($unit)->for($tenant)->create([
+            'starts_on' => '2026-01-15', 'ends_on' => '2027-01-14', 'status' => LeaseStatus::Active,
+        ]);
+
+        $this->actingAs($landlord->owner)->post(route('leases.store'), $this->payload($unit, $tenant, [
+            'starts_on' => '2027-01-15', 'ends_on' => '2028-01-14',
+        ]))->assertSessionHasNoErrors();
+
+        $this->assertSame(LeaseStatus::Ended, $old->fresh()->status);
+        $this->assertNotNull($old->fresh()->ended_at);
+        $this->assertSame(LeaseStatus::Active, Lease::where('starts_on', '2027-01-15')->first()->status);
     }
 
     public function test_overlapping_lease_is_rejected(): void

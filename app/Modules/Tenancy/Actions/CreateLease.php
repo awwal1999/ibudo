@@ -32,6 +32,13 @@ final class CreateLease
             // Serialize lease creation per unit.
             Unit::query()->whereKey($unit->id)->lockForUpdate()->firstOrFail();
 
+            // End leases the sync job has not yet closed, so renewals can start today.
+            Lease::query()
+                ->where('unit_id', $unit->id)
+                ->whereIn('status', [LeaseStatus::Active->value, LeaseStatus::Upcoming->value])
+                ->where('ends_on', '<', BusinessDate::today()->toDateString())
+                ->update(['status' => LeaseStatus::Ended->value, 'ended_at' => now()]);
+
             $overlaps = Lease::query()
                 ->where('unit_id', $unit->id)
                 ->where('status', '!=', LeaseStatus::Ended->value)
@@ -43,6 +50,8 @@ final class CreateLease
                 throw new LeaseOverlapException;
             }
 
+            $status = LeaseStatus::forDates($startsOn, $endsOn, BusinessDate::today());
+
             $lease = new Lease([
                 'starts_on' => $startsOn,
                 'ends_on' => $endsOn,
@@ -53,8 +62,11 @@ final class CreateLease
                 'landlord_id' => $unit->landlord_id,
                 'unit_id' => $unit->id,
                 'tenant_id' => $tenant->id,
-                'status' => LeaseStatus::forDates($startsOn, $endsOn, BusinessDate::today()),
+                'status' => $status,
             ]);
+            if ($status === LeaseStatus::Ended) {
+                $lease->forceFill(['ended_at' => now()]);
+            }
             $lease->save();
 
             return $lease;

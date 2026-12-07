@@ -8,10 +8,12 @@ use App\Modules\Tenancy\Enums\LeaseStatus;
 use App\Modules\Tenancy\Http\Requests\TenantRequest;
 use App\Modules\Tenancy\Models\Lease;
 use App\Modules\Tenancy\Models\Tenant;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\Gate;
 use Inertia\Inertia;
 use Inertia\Response;
+use Throwable;
 
 class TenantController extends Controller
 {
@@ -105,7 +107,15 @@ class TenantController extends Controller
             return back()->withErrors(['tenant' => 'This tenant has lease history and cannot be deleted.']);
         }
 
-        $tenant->delete();
+        try {
+            $tenant->delete();
+        } catch (Throwable $e) {
+            if (! $e instanceof QueryException || $e->getCode() !== '23503') {
+                throw $e;
+            }
+
+            return back()->withErrors(['tenant' => 'This tenant has lease history and cannot be deleted.']);
+        }
 
         Inertia::flash('toast', ['type' => 'success', 'message' => 'Tenant deleted.']);
 

@@ -4,6 +4,7 @@ namespace Tests\Feature\Tenancy;
 
 use App\Modules\Tenancy\Enums\LeaseStatus;
 use App\Modules\Tenancy\Models\Lease;
+use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Tests\TestCase;
@@ -31,6 +32,11 @@ class SyncLeaseStatusesTest extends TestCase
 
     public function test_command_is_scheduled_daily(): void
     {
-        $this->artisan('schedule:list')->expectsOutputToContain('leases:sync-statuses');
+        $event = collect(app(Schedule::class)->events())
+            ->first(fn ($e) => str_contains((string) $e->command, 'leases:sync-statuses'));
+
+        $this->assertNotNull($event);
+        $this->assertSame('5 0 * * *', $event->expression);
+        $this->assertSame('Africa/Lagos', $event->timezone);
     }
 }
