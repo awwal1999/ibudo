@@ -10,6 +10,8 @@ use App\Modules\Identity\Otp\OtpThrottledException;
 use App\Modules\Identity\Support\PhoneNumber;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rules\Password;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -38,8 +40,8 @@ class PasswordResetController extends Controller
         if (User::where('phone', $phone)->exists()) {
             try {
                 $this->otp->send($phone, OtpPurpose::PasswordReset);
-            } catch (OtpThrottledException $e) {
-                return back()->withErrors(['phone' => "Please wait {$e->retryAfterSeconds} seconds before requesting a new code."]);
+            } catch (OtpThrottledException) {
+                // Swallowed: a throttle error would reveal that the account exists.
             }
         }
 
@@ -68,14 +70,20 @@ class PasswordResetController extends Controller
         $phone = PhoneNumber::normalize($validated['phone']);
         $user = $phone === null ? null : User::where('phone', $phone)->first();
 
-        if ($user === null || ! $this->otp->verify($user->phone, OtpPurpose::PasswordReset, $validated['code'])) {
+        // Always verify (even for unknown users) to equalize timing.
+        $verified = $this->otp->verify($user->phone ?? $phone ?? '', OtpPurpose::PasswordReset, $validated['code']);
+
+        if ($user === null || ! $verified) {
             return back()->withErrors(['code' => 'The code is invalid or has expired.']);
         }
 
         $user->forceFill([
             'password' => $validated['password'],
             'phone_verified_at' => $user->phone_verified_at ?? now(),
+            'remember_token' => Str::random(60),
         ])->save();
+
+        DB::table(config('session.table', 'sessions'))->where('user_id', $user->id)->delete();
 
         return redirect()->route('login')->with('status', 'Your password has been reset. Please log in.');
     }

@@ -44,6 +44,7 @@ export default function ResetPassword({ phone, status, passwordRules }: Props) {
                                 autoFocus
                             />
                             <InputError message={errors.code} />
+                            <InputError message={errors.phone} />
                         </div>
                         <div className="grid gap-2">
                             <Label htmlFor="password">New password</Label>
@@ -75,6 +76,7 @@ export default function ResetPassword({ phone, status, passwordRules }: Props) {
                             type="submit"
                             className="w-full"
                             disabled={processing}
+                            data-test="reset-password-button"
                         >
                             {processing && <Spinner />}
                             Reset password

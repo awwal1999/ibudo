@@ -3,7 +3,9 @@
 namespace Tests\Feature\Identity;
 
 use App\Models\User;
+use App\Modules\Identity\Otp\OtpService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Tests\TestCase;
 
@@ -72,5 +74,113 @@ class PhonePasswordResetTest extends TestCase
     {
         $this->post(route('password.email'), ['phone' => ['x']])
             ->assertSessionHasErrors('phone');
+    }
+
+    public function test_throttled_send_for_existing_user_is_indistinguishable(): void
+    {
+        User::factory()->create(['phone' => '+2348031234567']);
+
+        $this->post(route('password.email'), ['phone' => '08031234567']);
+        $firstStatus = session('status');
+        $second = $this->post(route('password.email'), ['phone' => '08031234567']);
+
+        $second->assertRedirect(route('password.reset', ['phone' => '+2348031234567']));
+        $second->assertSessionHasNoErrors();
+        $this->assertNotNull($firstStatus);
+        $this->assertSame($firstStatus, session('status'));
+        $this->assertCount(1, $this->sms->sent);
+    }
+
+    public function test_repeated_send_for_unknown_phone_is_identical(): void
+    {
+        $this->post(route('password.email'), ['phone' => '08031234567'])
+            ->assertRedirect(route('password.reset', ['phone' => '+2348031234567']));
+        $this->post(route('password.email'), ['phone' => '08031234567'])
+            ->assertRedirect(route('password.reset', ['phone' => '+2348031234567']))
+            ->assertSessionHasNoErrors();
+    }
+
+    public function test_reset_rotates_remember_token_and_invalidates_sessions(): void
+    {
+        $user = User::factory()->create(['phone' => '+2348031234567', 'remember_token' => 'old-token']);
+        DB::table('sessions')->insert([
+            'id' => 'sess-1',
+            'user_id' => $user->id,
+            'ip_address' => '127.0.0.1',
+            'user_agent' => 'test',
+            'payload' => '',
+            'last_activity' => time(),
+        ]);
+        $this->post(route('password.email'), ['phone' => '08031234567']);
+
+        $this->post(route('password.update'), $this->resetPayload((string) $this->sms->lastCodeFor($user->phone)))
+            ->assertRedirect(route('login'));
+
+        $this->assertNotSame('old-token', $user->fresh()->remember_token);
+        $this->assertSame(0, DB::table('sessions')->where('user_id', $user->id)->count());
+    }
+
+    public function test_unknown_phone_update_fails(): void
+    {
+        $this->post(route('password.update'), $this->resetPayload('123456'))
+            ->assertSessionHasErrors('code');
+    }
+
+    public function test_code_cannot_be_replayed(): void
+    {
+        $user = User::factory()->create(['phone' => '+2348031234567']);
+        $this->post(route('password.email'), ['phone' => '08031234567']);
+        $code = (string) $this->sms->lastCodeFor($user->phone);
+
+        $this->post(route('password.update'), $this->resetPayload($code))->assertRedirect(route('login'));
+
+        $this->post(route('password.update'), $this->resetPayload($code, 'another-password-456'))
+            ->assertSessionHasErrors('code');
+        $this->assertTrue(Hash::check('new-password-123', $user->fresh()->password));
+    }
+
+    public function test_expired_code_is_rejected(): void
+    {
+        $user = User::factory()->create(['phone' => '+2348031234567']);
+        $this->post(route('password.email'), ['phone' => '08031234567']);
+        $code = (string) $this->sms->lastCodeFor($user->phone);
+
+        $this->travel(11)->minutes();
+
+        $this->post(route('password.update'), $this->resetPayload($code))
+            ->assertSessionHasErrors('code');
+        $this->assertTrue(Hash::check('password', $user->fresh()->password));
+    }
+
+    public function test_locked_out_after_max_wrong_attempts(): void
+    {
+        $user = User::factory()->create(['phone' => '+2348031234567']);
+        $this->post(route('password.email'), ['phone' => '08031234567']);
+        $code = (string) $this->sms->lastCodeFor($user->phone);
+        $wrong = $code === '000000' ? '111111' : '000000';
+
+        for ($i = 0; $i < OtpService::MAX_ATTEMPTS; $i++) {
+            $this->post(route('password.update'), $this->resetPayload($wrong))->assertSessionHasErrors('code');
+        }
+
+        $this->post(route('password.update'), $this->resetPayload($code))
+            ->assertSessionHasErrors('code');
+        $this->assertTrue(Hash::check('password', $user->fresh()->password));
+    }
+
+    public function test_array_inputs_yield_validation_errors_on_update(): void
+    {
+        $this->post(route('password.update'), $this->resetPayload('123456', 'new-password-123', ['x'], ['x']))
+            ->assertSessionHasErrors(['code', 'phone']);
+    }
+
+    private function resetPayload(string $code, string $password = 'new-password-123', mixed $codeOverride = null, mixed $phone = '+2348031234567'): array
+    {
+        return [
+            'phone' => $phone,
+            'code' => $codeOverride ?? $code,
+            'password' => $password,
+            'password_confirmation' => $password,
+        ];
     }
 }

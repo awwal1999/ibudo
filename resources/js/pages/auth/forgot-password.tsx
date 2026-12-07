@@ -39,6 +39,7 @@ export default function ForgotPassword({ status }: { status?: string }) {
                             type="submit"
                             className="w-full"
                             disabled={processing}
+                            data-test="email-password-reset-link-button"
                         >
                             {processing && <Spinner />}
                             Send reset code
