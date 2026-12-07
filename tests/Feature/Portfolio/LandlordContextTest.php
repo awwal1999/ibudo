@@ -7,6 +7,7 @@ use App\Modules\Admin\Audit\AuditLogger;
 use App\Modules\Identity\Enums\Role;
 use App\Modules\Portfolio\Access\CurrentLandlord;
 use App\Modules\Portfolio\Access\LandlordAccess;
+use App\Modules\Portfolio\Access\LandlordResolver;
 use App\Modules\Portfolio\Enums\LandlordPermission;
 use App\Modules\Portfolio\Models\Landlord;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -52,6 +53,19 @@ class LandlordContextTest extends TestCase
             'payouts_enabled' => false,
             'invoice_lead_days' => 30,
         ]);
+    }
+
+    public function test_resolved_landlord_has_defaults_in_memory(): void
+    {
+        $user = $this->landlordUser();
+
+        $landlord = app(LandlordResolver::class)->forOwner($user);
+
+        $this->assertSame('NG', $landlord->country);
+        $this->assertSame('NGN', $landlord->currency);
+        $this->assertSame('unverified', $landlord->kyc_status);
+        $this->assertFalse($landlord->payouts_enabled);
+        $this->assertSame(30, $landlord->invoice_lead_days);
     }
 
     public function test_non_landlord_active_role_is_forbidden(): void

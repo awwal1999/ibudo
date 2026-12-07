@@ -28,6 +28,19 @@ class Landlord extends Model
     /** @use HasFactory<LandlordFactory> */
     use HasFactory;
 
+    /**
+     * Mirror the database defaults so freshly created models are complete in memory.
+     *
+     * @var array<string, mixed>
+     */
+    protected $attributes = [
+        'country' => 'NG',
+        'currency' => 'NGN',
+        'kyc_status' => 'unverified',
+        'payouts_enabled' => false,
+        'invoice_lead_days' => 30,
+    ];
+
     protected $fillable = ['owner_user_id', 'display_name', 'country', 'currency', 'invoice_lead_days'];
 
     protected function casts(): array
