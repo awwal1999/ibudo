@@ -3,14 +3,20 @@
 namespace App\Modules\Portfolio\Http\Requests;
 
 use App\Modules\Portfolio\Enums\PropertyType;
+use App\Modules\Portfolio\Models\Property;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
 
 class PropertyRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return true; // Authorization happens in the controller via policies.
+        $property = $this->route('property');
+
+        return $property instanceof Property
+            ? Gate::allows('update', $property)
+            : Gate::allows('create', Property::class);
     }
 
     /**

@@ -66,4 +66,22 @@ class UnitTest extends TestCase
         $this->actingAs($owner)->put(route('units.update', $foreignUnit), ['label' => 'X'])->assertForbidden();
         $this->actingAs($owner)->delete(route('units.destroy', $foreignUnit))->assertForbidden();
     }
+
+    public function test_foreign_duplicate_label_is_forbidden_not_validation_error(): void
+    {
+        $landlord = $this->createLandlord();
+        $foreignProperty = Property::factory()->create();
+        $foreignUnit = Unit::factory()->for($foreignProperty)->create(['label' => 'Flat 1']);
+        Unit::factory()->for($foreignProperty)->create(['label' => 'Flat 2']);
+
+        $this->actingAs($landlord->owner)
+            ->post(route('properties.units.store', $foreignProperty), ['label' => 'Flat 1'])
+            ->assertForbidden()
+            ->assertSessionHasNoErrors();
+
+        $this->actingAs($landlord->owner)
+            ->put(route('units.update', $foreignUnit), ['label' => 'Flat 2'])
+            ->assertForbidden()
+            ->assertSessionHasNoErrors();
+    }
 }

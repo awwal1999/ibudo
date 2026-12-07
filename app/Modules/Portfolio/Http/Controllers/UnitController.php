@@ -6,10 +6,12 @@ use App\Http\Controllers\Controller;
 use App\Modules\Portfolio\Http\Requests\UnitRequest;
 use App\Modules\Portfolio\Models\Property;
 use App\Modules\Portfolio\Models\Unit;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\Gate;
 use Inertia\Inertia;
 use Inertia\Response;
+use Throwable;
 
 class UnitController extends Controller
 {
@@ -53,7 +55,15 @@ class UnitController extends Controller
         Gate::authorize('delete', $unit);
 
         $propertyId = $unit->property_id;
-        $unit->delete();
+        try {
+            $unit->delete();
+        } catch (Throwable $e) {
+            if (! $e instanceof QueryException || $e->getCode() !== '23503') {
+                throw $e;
+            }
+
+            return back()->withErrors(['unit' => 'This unit has lease history and cannot be deleted.']);
+        }
 
         Inertia::flash('toast', ['type' => 'success', 'message' => 'Unit deleted.']);
 

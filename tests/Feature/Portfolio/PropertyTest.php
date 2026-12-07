@@ -117,4 +117,15 @@ class PropertyTest extends TestCase
                 ->has('units', 1)
                 ->where('units.0.label', 'Flat 2B'));
     }
+
+    public function test_foreign_property_update_with_invalid_payload_is_forbidden(): void
+    {
+        $landlord = $this->createLandlord();
+        $foreign = Property::factory()->create();
+
+        $this->actingAs($landlord->owner)
+            ->put(route('properties.update', $foreign), ['name' => '', 'type' => 'bogus'])
+            ->assertForbidden()
+            ->assertSessionHasNoErrors();
+    }
 }

@@ -8,10 +8,12 @@ use App\Modules\Portfolio\Enums\PropertyType;
 use App\Modules\Portfolio\Http\Requests\PropertyRequest;
 use App\Modules\Portfolio\Models\Property;
 use App\Modules\Portfolio\Models\Unit;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\Gate;
 use Inertia\Inertia;
 use Inertia\Response;
+use Throwable;
 
 class PropertyController extends Controller
 {
@@ -94,7 +96,15 @@ class PropertyController extends Controller
             return back()->withErrors(['property' => 'Remove all units before deleting this property.']);
         }
 
-        $property->delete();
+        try {
+            $property->delete();
+        } catch (Throwable $e) {
+            if (! $e instanceof QueryException || $e->getCode() !== '23503') {
+                throw $e;
+            }
+
+            return back()->withErrors(['property' => 'Remove all units before deleting this property.']);
+        }
 
         Inertia::flash('toast', ['type' => 'success', 'message' => 'Property deleted.']);
 

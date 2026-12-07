@@ -5,13 +5,21 @@ namespace App\Modules\Portfolio\Http\Requests;
 use App\Modules\Portfolio\Models\Property;
 use App\Modules\Portfolio\Models\Unit;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
 
 class UnitRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return true; // Authorization happens in the controller via policies.
+        $unit = $this->route('unit');
+        if ($unit instanceof Unit) {
+            return Gate::allows('update', $unit);
+        }
+
+        $property = $this->route('property');
+
+        return $property instanceof Property && Gate::allows('update', $property);
     }
 
     /**
