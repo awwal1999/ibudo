@@ -8,6 +8,7 @@ use App\Modules\Identity\Models\PhoneOtp;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\RateLimiter;
 
 final class OtpService
 {
@@ -16,6 +17,12 @@ final class OtpService
     public const MAX_ATTEMPTS = 5;
 
     public const RESEND_SECONDS = 60;
+
+    public const MAX_SENDS_PER_HOUR = 5;
+
+    public const MAX_SENDS_PER_DAY = 10;
+
+    public const MAX_FAILURES_PER_DAY = 15;
 
     public function __construct(private readonly SmsProvider $sms) {}
 
@@ -28,6 +35,20 @@ final class OtpService
         if (! Cache::add($key, $expiresAt, self::RESEND_SECONDS)) {
             throw new OtpThrottledException(max(1, (int) Cache::get($key) - now()->getTimestamp()));
         }
+
+        $hourKey = "otp-hour:{$purpose->value}:{$phone}";
+        $dayKey = "otp-day:{$purpose->value}:{$phone}";
+
+        if (RateLimiter::tooManyAttempts($hourKey, self::MAX_SENDS_PER_HOUR)) {
+            throw new OtpThrottledException(max(1, RateLimiter::availableIn($hourKey)));
+        }
+
+        if (RateLimiter::tooManyAttempts($dayKey, self::MAX_SENDS_PER_DAY)) {
+            throw new OtpThrottledException(max(1, RateLimiter::availableIn($dayKey)));
+        }
+
+        RateLimiter::hit($hourKey, 3600);
+        RateLimiter::hit($dayKey, 86400);
 
         $code = str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
 
@@ -52,6 +73,12 @@ final class OtpService
 
     public function verify(string $phone, OtpPurpose $purpose, string $code): bool
     {
+        $failKey = "otp-fail:{$purpose->value}:{$phone}";
+
+        if (RateLimiter::tooManyAttempts($failKey, self::MAX_FAILURES_PER_DAY)) {
+            return false;
+        }
+
         $otp = PhoneOtp::query()
             ->where('phone', $phone)
             ->where('purpose', $purpose->value)
@@ -75,6 +102,8 @@ final class OtpService
         }
 
         if (! Hash::check($code, $otp->code_hash)) {
+            RateLimiter::hit($failKey, 86400);
+
             return false;
         }
 

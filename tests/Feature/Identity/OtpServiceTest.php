@@ -138,4 +138,53 @@ class OtpServiceTest extends TestCase
             $this->assertLessThanOrEqual(40, $e->retryAfterSeconds);
         }
     }
+
+    public function test_sixth_send_within_an_hour_is_throttled_then_recovers(): void
+    {
+        for ($i = 0; $i < OtpService::MAX_SENDS_PER_HOUR; $i++) {
+            $this->service()->send(self::PHONE, OtpPurpose::Verify);
+            $this->travel(61)->seconds();
+        }
+
+        try {
+            $this->service()->send(self::PHONE, OtpPurpose::Verify);
+            $this->fail('Expected hourly throttle.');
+        } catch (OtpThrottledException $e) {
+            $this->assertGreaterThan(60, $e->retryAfterSeconds);
+        }
+
+        $this->travel(61)->minutes();
+
+        $this->service()->send(self::PHONE, OtpPurpose::Verify);
+        $this->assertNotNull($this->sms->lastCodeFor(self::PHONE));
+    }
+
+    public function test_eleventh_send_within_a_day_is_throttled(): void
+    {
+        for ($i = 0; $i < OtpService::MAX_SENDS_PER_DAY; $i++) {
+            $this->service()->send(self::PHONE, OtpPurpose::Verify);
+            $this->travel(13)->minutes();
+        }
+
+        $this->expectException(OtpThrottledException::class);
+        $this->service()->send(self::PHONE, OtpPurpose::Verify);
+    }
+
+    public function test_per_phone_failed_guess_lock_rejects_correct_code(): void
+    {
+        for ($i = 0; $i < 3; $i++) {
+            $this->service()->send(self::PHONE, OtpPurpose::Verify);
+            $code = (string) $this->sms->lastCodeFor(self::PHONE);
+            $wrong = $code === '000000' ? '111111' : '000000';
+            for ($j = 0; $j < 5; $j++) {
+                $this->assertFalse($this->service()->verify(self::PHONE, OtpPurpose::Verify, $wrong));
+            }
+            $this->travel(61)->seconds();
+        }
+
+        $this->service()->send(self::PHONE, OtpPurpose::Verify);
+        $fresh = (string) $this->sms->lastCodeFor(self::PHONE);
+
+        $this->assertFalse($this->service()->verify(self::PHONE, OtpPurpose::Verify, $fresh));
+    }
 }
