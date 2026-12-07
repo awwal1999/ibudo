@@ -66,7 +66,7 @@ export default function Profile() {
                                     className="mt-1 block w-full"
                                     defaultValue={auth.user.email ?? ''}
                                     name="email"
-                                    autoComplete="username"
+                                    autoComplete="email"
                                     placeholder="Email address"
                                 />
 

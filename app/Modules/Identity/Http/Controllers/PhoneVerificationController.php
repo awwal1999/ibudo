@@ -36,6 +36,10 @@ class PhoneVerificationController extends Controller
         /** @var User $user */
         $user = $request->user();
 
+        if ($user->hasVerifiedPhone()) {
+            return redirect()->route('dashboard');
+        }
+
         try {
             $this->otp->send($user->phone, OtpPurpose::Verify);
         } catch (OtpThrottledException $e) {

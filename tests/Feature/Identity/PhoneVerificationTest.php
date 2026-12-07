@@ -71,4 +71,14 @@ class PhoneVerificationTest extends TestCase
         $this->actingAs($user)->get(route('phone.verification.notice'))
             ->assertRedirect(route('dashboard', absolute: false));
     }
+
+    public function test_verified_user_send_redirects_to_dashboard_without_sms(): void
+    {
+        $user = User::factory()->create();
+
+        $this->actingAs($user)->post(route('phone.verification.send'))
+            ->assertRedirect(route('dashboard', absolute: false));
+
+        $this->assertSame([], $this->sms->sent);
+    }
 }

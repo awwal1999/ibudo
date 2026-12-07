@@ -53,10 +53,17 @@ export default function VerifyPhone({ phone, status }: Props) {
             </Form>
 
             <Form {...send.form()} className="mt-4 text-center">
-                {({ processing }) => (
-                    <Button variant="link" type="submit" disabled={processing}>
-                        Resend code
-                    </Button>
+                {({ processing, errors }) => (
+                    <>
+                        <Button
+                            variant="link"
+                            type="submit"
+                            disabled={processing}
+                        >
+                            Resend code
+                        </Button>
+                        <InputError message={errors.code} />
+                    </>
                 )}
             </Form>
 
