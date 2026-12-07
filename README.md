@@ -1,4 +1,4 @@
-# Landlord Platform
+# Ibudo
 
 Laravel 13 + Inertia React app for landlords to manage tenants and collect rent.
 

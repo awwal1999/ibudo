@@ -1,4 +1,4 @@
-# MVP Design: Core + Collections
+# MVP Design: Core + Collections (Ibudo)
 
 Date: 2026-12-07
 Status: Draft, pending user review
@@ -243,4 +243,4 @@ Manager permission keys (initial): `tenants.view`, `tenants.create`, `tenants.ed
 - Default fee percent, cap, provider-fee bearer, late-fee defaults: needs Margaret's sign-off.
 - KYC provider choice (Dojah vs Smile ID vs Prembly): compare price, accuracy, NDPA terms.
 - Confirm Paystack split behaviour for bank-transfer payments (card checkout splits are documented).
-- Product name (repo folder `landlord-platform` is a placeholder).
+- Product name: Ibudo (repo github.com/awwal1999/ibudo).
