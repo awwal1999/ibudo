@@ -1,0 +1,15 @@
+services:
+  pgsql:
+    image: postgres:17
+    ports:
+      - "127.0.0.1:5432:5432"
+    environment:
+      POSTGRES_DB: landlord
+      POSTGRES_USER: landlord
+      POSTGRES_PASSWORD: secret
+    volumes:
+      - pgsql-data:/var/lib/postgresql/data
+      - ./docker/pgsql/create-testing-db.sql:/docker-entrypoint-initdb.d/create-testing-db.sql
+
+volumes:
+  pgsql-data:

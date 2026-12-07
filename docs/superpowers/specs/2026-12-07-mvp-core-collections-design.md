@@ -1,4 +1,4 @@
-# MVP Design: Core + Collections
+# MVP Design: Core + Collections (Ibudo)
 
 Date: 2026-12-07
 Status: Draft, pending user review
@@ -63,6 +63,8 @@ Module rules:
 - Country-specific behaviour lives behind interfaces: `PaymentProvider`, `IdentityVerifier`, `SmsProvider`, `BankResolver`. Bound per landlord country. Nigeria implementations: Paystack, a NIN/BVN provider (Dojah/Smile ID/Prembly; pick during planning), Termii.
 - Money stored as integer minor units (kobo) plus ISO currency code. Value object `Money`. No floats.
 
+Note: MVP binds `SmsProvider` globally via config and parses phones as NG; per-country binding deferred.
+
 Infra: Postgres, Redis (queues, cache), Horizon, Laravel scheduler, Coolify on droplet, DO Spaces for backups and uploads.
 
 ## 4. Data model
@@ -70,6 +72,7 @@ Infra: Postgres, Redis (queues, cache), Horizon, Laravel scheduler, Coolify on d
 ### Identity
 - `users`: id, name, phone (unique, primary login), email (nullable, unique), password, phone_verified_at, active_role, 2fa fields
 - Roles (spatie/laravel-permission): `landlord`, `manager`, `tenant`, `staff_support`, `staff_finance`, `staff_ops`, `super_admin`. A user may hold several; active role chosen per session.
+- Note: active role is persisted on `users.active_role` (applies across devices) for MVP.
 - `invites`: id, inviter_user_id, phone/email, role, landlord_id, target_type/target_id (e.g. lease, manager assignment), token (hashed), expires_at, accepted_at
 - `kyc_checks`: id, user_id, type (bvn/nin), provider, status (pending/passed/failed), masked_value, name_match_score, checked_at. Raw BVN/NIN never stored.
 
@@ -233,11 +236,11 @@ Manager permission keys (initial): `tenants.view`, `tenants.create`, `tenants.ed
 - DigitalOcean droplet (2 to 4 GB) with Coolify: app, Postgres, Redis, Horizon, scheduler.
 - Daily Postgres backups to DO Spaces; uploads to Spaces.
 - Sentry (errors), uptime monitor.
-- GitHub Actions: Pint, Larastan, Pest, frontend typecheck/build on PR; deploy on merge to main.
+- GitHub Actions: Pint, Larastan, PHPUnit 12, frontend typecheck/build on PR; deploy on merge to main.
 
 ## 13. Open items (resolve during planning, not blockers for design)
 
 - Default fee percent, cap, provider-fee bearer, late-fee defaults: needs Margaret's sign-off.
 - KYC provider choice (Dojah vs Smile ID vs Prembly): compare price, accuracy, NDPA terms.
 - Confirm Paystack split behaviour for bank-transfer payments (card checkout splits are documented).
-- Product name (repo folder `landlord-platform` is a placeholder).
+- Product name: Ibudo (repo github.com/awwal1999/ibudo).
