@@ -15,6 +15,7 @@ Phase 2 is split: **2a** (this plan) = landlord-only portfolio + tenancy. **2b**
 ## Global Constraints
 
 - Every landlord-owned table has a `landlord_id` column (including `units` and `leases`, denormalized for scoping). Every controller query for customer data is filtered by the current landlord. Cross-landlord access returns 403 (policy) or 404 (scoped lookup), never data.
+- FormRequests authorize via the policy in `authorize()` (before validation), so validation errors never reveal another landlord's data; controllers also call `Gate::authorize`.
 - Policies delegate to `App\Modules\Portfolio\Access\LandlordAccess`. In 2a only the landlord owner is allowed. Properties and units: owner-only (`isOwner`). Tenants and leases: `allows(..., LandlordPermission::...)`.
 - Money: integer minor units (kobo) plus ISO currency. Amounts typed by users are decimal strings (`"1,200,000.50"`) parsed with `Money::fromDecimal()`. Lease currency = landlord currency.
 - Phone numbers: E.164, parsed with `PhoneNumber::normalize()` (default `NG`).
@@ -2461,6 +2462,7 @@ class TenantTest extends TestCase
         $this->actingAs($owner)->get(route('tenants.show', $foreign))->assertForbidden();
         $this->actingAs($owner)->get(route('tenants.edit', $foreign))->assertForbidden();
         $this->actingAs($owner)->put(route('tenants.update', $foreign), ['name' => 'x', 'phone' => '08030000000'])->assertForbidden();
+        $this->actingAs($owner)->put(route('tenants.update', $foreign), ['name' => '', 'phone' => 'bad'])->assertForbidden();
         $this->actingAs($owner)->delete(route('tenants.destroy', $foreign))->assertForbidden();
     }
 }
@@ -2656,14 +2658,22 @@ use App\Modules\Identity\Support\PhoneNumber;
 use App\Modules\Portfolio\Access\CurrentLandlord;
 use App\Modules\Tenancy\Models\Tenant;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 
 class TenantRequest extends FormRequest
 {
+    /**
+     * Authorize before validation so foreign records never reach the validator (no data oracle).
+     */
     public function authorize(): bool
     {
-        return true; // Authorization happens in the controller via policies.
+        $tenant = $this->route('tenant');
+
+        return $tenant instanceof Tenant
+            ? Gate::allows('update', $tenant)
+            : Gate::allows('create', Tenant::class);
     }
 
     protected function prepareForValidation(): void
@@ -3790,17 +3800,22 @@ class LeasePolicy
 namespace App\Modules\Tenancy\Http\Requests;
 
 use App\Modules\Tenancy\Enums\LeasePeriod;
+use App\Modules\Tenancy\Models\Lease;
 use App\Support\Money;
 use Closure;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
 use InvalidArgumentException;
 
 class LeaseRequest extends FormRequest
 {
+    /**
+     * Authorize before validation so unauthorized users never reach the validator.
+     */
     public function authorize(): bool
     {
-        return true; // Authorization happens in the controller via policies.
+        return Gate::allows('create', Lease::class);
     }
 
     /**
