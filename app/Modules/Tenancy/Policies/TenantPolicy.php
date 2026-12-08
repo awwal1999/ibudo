@@ -36,6 +36,14 @@ class TenantPolicy
         return $this->access->isOwner($user, $tenant->landlord_id);
     }
 
+    /**
+     * Send (or re-send / cancel) an invite to link an offline tenant to an Ibudo account.
+     */
+    public function invite(User $user, Tenant $tenant): bool
+    {
+        return $tenant->isOffline() && $this->update($user, $tenant);
+    }
+
     private function grants(User $user, LandlordPermission $permission): bool
     {
         return $this->access->forUser($user)?->grants($permission) ?? false;

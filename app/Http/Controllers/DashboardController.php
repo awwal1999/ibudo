@@ -23,6 +23,10 @@ class DashboardController extends Controller
         $user = $request->user();
         $role = $user instanceof User ? $user->activeRole() : null;
 
+        if ($role === Role::Tenant) {
+            return to_route('tenant.homes');
+        }
+
         if ($user instanceof User && ($role === Role::Landlord || $role === Role::Manager)) {
             if ($context->resolve($request) === null) {
                 return to_route('landlord-context.edit');

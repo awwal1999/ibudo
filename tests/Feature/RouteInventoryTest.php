@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Modules\Portfolio\Http\Controllers\LandlordContextController;
+use App\Modules\Tenancy\Http\Controllers\MyHomesController;
 use Illuminate\Routing\Route as RoutingRoute;
 use Illuminate\Support\Facades\Route;
 use Tests\TestCase;
@@ -16,6 +17,7 @@ class RouteInventoryTest extends TestCase
      */
     private const OUTSIDE_LANDLORD_CONTEXT = [
         LandlordContextController::class => 'active.role:manager',
+        MyHomesController::class => 'active.role:tenant',
     ];
 
     public function test_landlord_module_routes_carry_the_full_middleware_stack(): void

@@ -4,6 +4,9 @@ namespace App\Modules\Tenancy\Http\Controllers;
 
 use App\Http\Controllers\Controller;
 use App\Models\User;
+use App\Modules\Identity\Enums\InviteStatus;
+use App\Modules\Identity\Invites\InviteService;
+use App\Modules\Identity\Models\Invite;
 use App\Modules\Portfolio\Access\AccessScope;
 use App\Modules\Portfolio\Access\CurrentLandlord;
 use App\Modules\Portfolio\Access\LandlordAccess;
@@ -27,6 +30,7 @@ class TenantController extends Controller
         private readonly CurrentLandlord $current,
         private readonly LandlordAccess $access,
         private readonly ManagerAudit $audit,
+        private readonly InviteService $invites,
     ) {}
 
     public function index(Request $request): Response
@@ -108,8 +112,30 @@ class TenantController extends Controller
             'can' => [
                 'update' => Gate::allows('update', $tenant),
                 'create_lease' => Gate::allows('create', Lease::class),
+                'invite' => Gate::allows('invite', $tenant),
             ],
+            'invite' => $this->pendingInvite($tenant),
         ]);
+    }
+
+    /**
+     * @return array{sent_on: string|null, expires_on: string, expired: bool}|null
+     */
+    private function pendingInvite(Tenant $tenant): ?array
+    {
+        $invite = Invite::query()
+            ->where('target_type', Invite::TARGET_TENANT)
+            ->where('target_id', $tenant->id)
+            ->whereNull('accepted_at')
+            ->whereNull('revoked_at')
+            ->latest('updated_at')
+            ->first();
+
+        return $invite === null ? null : [
+            'sent_on' => $invite->updated_at?->toDateString(),
+            'expires_on' => $invite->expires_at->toDateString(),
+            'expired' => $invite->status() === InviteStatus::Expired,
+        ];
     }
 
     public function edit(Tenant $tenant): Response
@@ -128,6 +154,17 @@ class TenantController extends Controller
 
         $before = $this->auditable($tenant);
         $tenant->update($request->validated());
+
+        if ($tenant->wasChanged('phone')) {
+            // An invite sent to the old number must not let its recipient link to this tenant.
+            Invite::query()
+                ->where('target_type', Invite::TARGET_TENANT)
+                ->where('target_id', $tenant->id)
+                ->whereNull('accepted_at')
+                ->whereNull('revoked_at')
+                ->get()
+                ->each(fn (Invite $invite) => $this->invites->revoke($invite));
+        }
 
         $this->audit->record($this->user($request), 'tenant.updated', $tenant, $before, $this->auditable($tenant));
 
