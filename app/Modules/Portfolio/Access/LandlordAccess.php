@@ -4,6 +4,7 @@ namespace App\Modules\Portfolio\Access;
 
 use App\Models\User;
 use App\Modules\Portfolio\Enums\LandlordPermission;
+use App\Modules\Portfolio\Models\Landlord;
 use App\Modules\Portfolio\Models\ManagerAssignment;
 use Illuminate\Auth\Access\AuthorizationException;
 
@@ -38,7 +39,7 @@ final class LandlordAccess
         $key = $user->id.':'.$landlordId;
 
         if (! array_key_exists($key, $this->scopes)) {
-            $this->scopes[$key] = $this->load($user, $landlordId);
+            $this->scopes[$key] = $this->load($user);
         }
 
         return $this->scopes[$key];
@@ -67,19 +68,28 @@ final class LandlordAccess
         $this->scopes = [];
     }
 
-    private function load(User $user, int $landlordId): ?AccessScope
+    /**
+     * The user's access to any given landlord (owner or active manager assignment), uncached and independent
+     * of the current context.
+     */
+    public function scopeFor(User $user, Landlord $landlord): ?AccessScope
     {
-        if ($this->isOwner($user, $landlordId)) {
-            return AccessScope::forOwner($landlordId, $user->id);
+        if ($landlord->owner_user_id === $user->id) {
+            return AccessScope::forOwner($landlord->id, $user->id);
         }
 
         $assignment = ManagerAssignment::query()
             ->active()
             ->where('manager_user_id', $user->id)
-            ->where('landlord_id', $landlordId)
+            ->where('landlord_id', $landlord->id)
             ->with('properties:id')
             ->first();
 
         return $assignment?->toAccessScope();
+    }
+
+    private function load(User $user): ?AccessScope
+    {
+        return $this->scopeFor($user, $this->current->get());
     }
 }

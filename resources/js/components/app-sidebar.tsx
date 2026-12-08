@@ -21,10 +21,12 @@ import { index as tenantsIndex } from '@/routes/tenants';
 import type { NavItem } from '@/types';
 
 export function AppSidebar() {
-    const { auth, landlord } = usePage().props;
+    const { auth, landlord, nav } = usePage().props;
     const role = auth.activeRole;
     const isOwner = role === 'landlord';
-    const permissions = landlord?.permissions ?? [];
+    // `landlord` is only shared on landlord-context pages; `nav` is a read-only fallback everywhere else.
+    const ctx = landlord ?? nav;
+    const permissions = ctx?.permissions ?? [];
 
     const mainNavItems: NavItem[] = [];
 
@@ -74,8 +76,8 @@ export function AppSidebar() {
                         </SidebarMenuButton>
                     </SidebarMenuItem>
                 </SidebarMenu>
-                {role === 'manager' && landlord && (
-                    <LandlordSwitcher landlord={landlord} />
+                {role === 'manager' && ctx && ctx.accessible.length >= 2 && (
+                    <LandlordSwitcher landlord={ctx} />
                 )}
             </SidebarHeader>
 

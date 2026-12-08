@@ -53,6 +53,25 @@ final class LandlordContext
         return $landlord;
     }
 
+    /**
+     * Read-only guess at the landlord the user would act for, for navigation outside landlord-context routes.
+     * Never writes the session, never creates a landlord and never sets CurrentLandlord.
+     */
+    public function peek(Request $request): ?Landlord
+    {
+        $user = $request->user();
+
+        if (! $user instanceof User) {
+            return null;
+        }
+
+        return match ($user->activeRole()) {
+            Role::Landlord => Landlord::query()->where('owner_user_id', $user->id)->first(),
+            Role::Manager => $this->peekForManager($request, $user),
+            default => null,
+        };
+    }
+
     public function choose(Request $request, User $user, int $landlordId): bool
     {
         if (! in_array($landlordId, $this->managedLandlordIds($user), true)) {
@@ -93,6 +112,23 @@ final class LandlordContext
             ->pluck('landlord_id')
             ->map(fn ($id) => (int) $id)
             ->all());
+    }
+
+    private function peekForManager(Request $request, User $user): ?Landlord
+    {
+        $ids = $this->managedLandlordIds($user);
+        $chosen = $request->hasSession() ? $request->session()->get(self::SESSION_KEY) : null;
+        $chosen = is_numeric($chosen) ? (int) $chosen : null;
+
+        if ($chosen === null || ! in_array($chosen, $ids, true)) {
+            if (count($ids) !== 1) {
+                return null;
+            }
+
+            $chosen = $ids[0];
+        }
+
+        return Landlord::query()->find($chosen);
     }
 
     private function forManager(Request $request, User $user): ?Landlord

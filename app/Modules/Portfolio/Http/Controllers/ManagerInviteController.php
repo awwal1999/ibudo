@@ -12,6 +12,7 @@ use App\Modules\Portfolio\Models\ManagerAssignment;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\Gate;
 use Inertia\Inertia;
+use LogicException;
 
 class ManagerInviteController extends Controller
 {
@@ -26,7 +27,15 @@ class ManagerInviteController extends Controller
         Gate::authorize('create', ManagerAssignment::class);
         $this->ensureOpenManagerInvite($invite);
 
-        $this->invites->resend($invite);
+        try {
+            $this->invites->resend($invite);
+        } catch (LogicException) {
+            // Accepted or cancelled after the open check above (InviteService re-checks under a row lock).
+            Inertia::flash('toast', ['type' => 'error', 'message' => 'This invite is no longer open.']);
+
+            return to_route('managers.index');
+        }
+
         $this->audit->record('manager.invite_resent', $invite, landlordId: $invite->landlord_id);
 
         Inertia::flash('toast', ['type' => 'success', 'message' => 'Invite sent again.']);

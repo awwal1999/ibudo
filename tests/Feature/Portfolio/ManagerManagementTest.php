@@ -345,4 +345,33 @@ class ManagerManagementTest extends TestCase
 
         $this->assertNull($invite->fresh()?->accepted_at);
     }
+
+    public function test_nested_permissions_input_is_a_validation_error_not_a_server_error(): void
+    {
+        $landlord = $this->createLandlord();
+
+        $this->actingAs($landlord->owner)->post(route('managers.store'), $this->invitePayload(['permissions' => [['x']]]))
+            ->assertSessionHasErrors('permissions.0');
+
+        $this->assertDatabaseCount('invites', 0);
+    }
+
+    public function test_resending_an_invite_that_is_no_longer_open_shows_an_error_instead_of_failing(): void
+    {
+        $landlord = $this->createLandlord();
+        $invite = Invite::factory()->create(['landlord_id' => $landlord->id, 'inviter_user_id' => $landlord->owner_user_id]);
+
+        // Accepted between the controller's open check and the locked re-check inside InviteService::resend().
+        Invite::updating(function (Invite $model) use ($invite): void {
+            if ($model->id === $invite->id && $model->isDirty('token_hash')) {
+                throw new \LogicException('Only open invites can be resent.');
+            }
+        });
+
+        $this->actingAs($landlord->owner)->post(route('manager-invites.resend', $invite))
+            ->assertRedirect(route('managers.index'))
+            ->assertInertiaFlash('toast', ['type' => 'error', 'message' => 'This invite is no longer open.']);
+
+        $this->assertSame(0, AuditLog::query()->where('action', 'manager.invite_resent')->count());
+    }
 }

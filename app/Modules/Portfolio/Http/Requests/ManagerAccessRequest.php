@@ -31,7 +31,7 @@ abstract class ManagerAccessRequest extends FormRequest
             'permissions' => [
                 'nullable', 'array',
                 function (string $attribute, mixed $value, Closure $fail): void {
-                    $values = is_array($value) ? $value : [];
+                    $values = is_array($value) ? array_values(array_filter($value, 'is_string')) : [];
                     $needsView = array_intersect($values, [
                         LandlordPermission::TenantsCreate->value,
                         LandlordPermission::TenantsEdit->value,

@@ -158,6 +158,85 @@ class ManagerContextTest extends TestCase
             ->assertInertia(fn (AssertableInertia $page) => $page->where('landlord', null));
     }
 
+    public function test_nav_prop_is_shared_off_landlord_context_routes_without_resolving_the_landlord(): void
+    {
+        $landlord = $this->createLandlord();
+        $manager = $this->createManager($landlord, ManagerScope::All, [LandlordPermission::TenantsView])->manager;
+
+        $this->actingAs($manager)->get(route('profile.edit'))
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('landlord', null)
+                ->where('nav.id', $landlord->id)
+                ->where('nav.role', 'manager')
+                ->where('nav.permissions', ['tenants.view'])
+                ->has('nav.accessible', 1));
+
+        $this->assertFalse(app(CurrentLandlord::class)->isResolved());
+    }
+
+    public function test_nav_prop_follows_the_session_choice_for_a_manager_of_several_landlords(): void
+    {
+        $first = $this->createLandlord();
+        $second = $this->createLandlord();
+        $manager = $this->createManager($first)->manager;
+        $this->createManager($second, ManagerScope::All, [LandlordPermission::TenantsView], user: $manager);
+
+        $this->actingAs($manager)->withSession([LandlordContext::SESSION_KEY => $second->id])->get(route('profile.edit'))
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('nav.id', $second->id)
+                ->where('nav.permissions', ['tenants.view'])
+                ->has('nav.accessible', 2));
+    }
+
+    public function test_nav_prop_is_null_for_a_manager_who_must_choose(): void
+    {
+        $first = $this->createLandlord();
+        $second = $this->createLandlord();
+        $manager = $this->createManager($first)->manager;
+        $this->createManager($second, user: $manager);
+
+        $this->actingAs($manager)->get(route('profile.edit'))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('nav', null));
+        $this->assertNull(session(LandlordContext::SESSION_KEY));
+    }
+
+    public function test_nav_prop_is_null_for_an_owner_without_a_landlord_row_and_none_is_created(): void
+    {
+        $user = User::factory()->create();
+        $user->assignRole(Role::Landlord->value);
+        $user->switchRole(Role::Landlord);
+
+        $this->actingAs($user)->get(route('profile.edit'))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('nav', null));
+
+        $this->assertDatabaseCount('landlords', 0);
+    }
+
+    public function test_nav_prop_for_an_owner_has_owner_role(): void
+    {
+        $landlord = $this->createLandlord();
+
+        $this->actingAs($landlord->owner)->get(route('profile.edit'))
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('landlord', null)
+                ->where('nav.id', $landlord->id)
+                ->where('nav.role', 'owner')
+                ->has('nav.permissions', count(LandlordPermission::cases())));
+    }
+
+    public function test_nav_prop_is_null_for_tenants_and_roleless_users(): void
+    {
+        $tenant = User::factory()->create();
+        $tenant->assignRole(Role::Tenant->value);
+        $tenant->switchRole(Role::Tenant);
+        $roleless = User::factory()->create();
+
+        $this->actingAs($tenant)->get(route('profile.edit'))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('nav', null));
+        $this->actingAs($roleless)->get(route('profile.edit'))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('nav', null));
+    }
+
     public function test_manager_dashboard_is_limited_to_visible_records(): void
     {
         $this->travelTo(Carbon::parse('2027-11-15 10:00:00', 'Africa/Lagos'));

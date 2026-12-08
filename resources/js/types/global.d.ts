@@ -12,6 +12,7 @@ declare module '@inertiajs/core' {
             name: string;
             auth: Auth;
             landlord: LandlordContext | null;
+            nav: LandlordContext | null;
             sidebarOpen: boolean;
             [key: string]: unknown;
         };
