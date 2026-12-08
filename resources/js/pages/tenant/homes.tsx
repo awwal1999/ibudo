@@ -1,9 +1,10 @@
-import { Head } from '@inertiajs/react';
+import { Head, Link } from '@inertiajs/react';
 import Heading from '@/components/heading';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { formatMoney } from '@/lib/money';
 import { homes as homesRoute } from '@/routes/tenant';
+import { show as showLease } from '@/routes/tenant/leases';
 import type { Home } from '@/types';
 
 const statusVariant = {
@@ -54,6 +55,12 @@ export default function MyHomes({ homes }: { homes: Home[] }) {
                                         {formatMoney(home.rent)} ·{' '}
                                         {home.period_label}
                                     </p>
+                                    <Link
+                                        href={showLease(home.lease_id)}
+                                        className="inline-block pt-2 font-medium hover:underline"
+                                    >
+                                        Invoices and payments
+                                    </Link>
                                 </CardContent>
                             </Card>
                         ))}

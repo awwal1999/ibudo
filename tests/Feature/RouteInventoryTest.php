@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Modules\Payments\Http\Controllers\TenantLeaseController;
 use App\Modules\Portfolio\Http\Controllers\LandlordContextController;
 use App\Modules\Tenancy\Http\Controllers\MyHomesController;
 use Illuminate\Routing\Route as RoutingRoute;
@@ -22,6 +23,7 @@ class RouteInventoryTest extends TestCase
     private const OUTSIDE_LANDLORD_CONTEXT = [
         LandlordContextController::class => 'active.role:manager',
         MyHomesController::class => 'active.role:tenant',
+        TenantLeaseController::class => 'active.role:tenant',
     ];
 
     public function test_landlord_module_routes_carry_the_full_middleware_stack(): void
@@ -112,6 +114,7 @@ class RouteInventoryTest extends TestCase
             'payments.csv' => $landlordStack,
             'payments.proof' => $landlordStack,
             'leases.show' => $landlordStack,
+            'tenant.leases.show' => ['auth', 'phone.verified', 'active.role:tenant'],
         ];
 
         foreach ($expected as $name => $middleware) {

@@ -7,6 +7,7 @@ use App\Modules\Payments\Listeners\AllocateAfterInvoicesIssued;
 use App\Modules\Payments\Models\Payment;
 use App\Modules\Payments\Policies\PaymentPolicy;
 use App\Modules\Portfolio\PortfolioServiceProvider;
+use App\Modules\Tenancy\TenancyServiceProvider;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Gate;
@@ -25,5 +26,6 @@ class PaymentsServiceProvider extends ServiceProvider
         Event::listen(InvoicesIssued::class, AllocateAfterInvoicesIssued::class);
 
         Route::middleware(PortfolioServiceProvider::LANDLORD_MIDDLEWARE)->group(__DIR__.'/routes.php');
+        Route::middleware(TenancyServiceProvider::TENANT_MIDDLEWARE)->group(__DIR__.'/routes-tenant.php');
     }
 }
