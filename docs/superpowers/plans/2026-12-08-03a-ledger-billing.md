@@ -14,15 +14,15 @@ Spec: `docs/superpowers/specs/2026-12-07-mvp-core-collections-design.md` (sectio
 
 Implemented now as described; each is isolated so a different answer changes one class. Do not merge to production before sign-off.
 
-1. **Lease termination semantics.** `EndLease` records `terminated_on` = the tenant's last day (default today, clamped into the lease term; must be within `starts_on..ends_on`). A last day of today or later keeps the lease `active`/`upcoming`; `leases:sync-statuses` ends it once today > last day, and unit occupancy follows the status. Already-issued invoices are untouched (no auto-void, no refund, no proration); the landlord voids manually. Isolated in `EndLease`, `SyncLeaseStatuses`, `LeaseSchedule::periods()`, `CreateLease` overlap query.
+1. **Lease termination semantics.** `EndLease` records `terminated_on` = the tenant's last day (default today, clamped into the lease term; must be within `starts_on..ends_on`). Only active leases can be ended; upcoming leases are cancelled instead (decision 7). A last day of today or later keeps the lease `active`; `leases:sync-statuses` ends it once today > last day, and unit occupancy follows the status. While the lease is still active the last day can be changed (new date >= today, within the term) or cleared ("Undo end"), audited as `lease.last_day_changed`; the overlap check applies to the new date. Already-issued invoices are untouched (no auto-void, no refund, no proration), including ones past a last day moved earlier; the landlord voids manually. Isolated in `EndLease`, `SyncLeaseStatuses`, `LeaseSchedule::periods()`, `CreateLease` overlap query.
 2. **Last-day boundary is inclusive.** `terminated_on` is the last occupied day, like `ends_on`. Billing skips periods with `period_start > coalesce(terminated_on, ends_on)`, so a period that starts on the last day IS billed in full (one day, full rent, no proration). The overlap check uses the same inclusive date.
 3. **No proration.** Every period invoice carries the full rent, including a short final period (lease ends mid-period) and every billed period. Isolated in `GenerateInvoices`.
 4. **Dues bill once per lease period** at the template amount, on the same invoice as rent. No independent dues frequency in MVP (spec 4 mentions "own frequency"). Isolated in `GenerateInvoices`.
 5. **Offline overpayment becomes tenant credit.** Unallocated money stays on the payment, the receivable goes negative, and credit is applied automatically to the next invoice issued (and any open invoice). Online overpayment rules arrive with Phase 4.
 6. **Voiding is a write-off rule.** The owner, or a manager with `charges.manage` (+ `tenants.view`, in scope), may void an invoice only while `paid_amount = 0`. A voided period invoice is never re-issued for that period (the unique key includes void rows); re-billing needs a one-off charge. Isolated in `InvoicePolicy::voidInvoice`, `VoidInvoice`, the `invoices_one_per_lease_period` index.
-7. **Cancel a mistaken lease.** The owner, or a manager with `leases.manage` (+ `tenants.view`), may cancel a lease only while it has no succeeded payments. Cancelling sets status `ended`, `terminated_on = starts_on - 1 day` (a zero-length lease, excluded from overlap and billing) and voids every unpaid invoice through the normal void journal, in one transaction, audited as `lease.cancelled`. A new lease with the same start can then be created. Isolated in `Payments\Actions\CancelLease`.
-8. **Billing start for existing leases (backfill).** Migration `000010` sets `billing_starts_on` for leases that exist before 3a: active leases bill from the start of the period containing today (Lagos), so tenants are not back-billed for history kept outside Ibudo; upcoming and ended leases keep `starts_on` (ended leases are never billed by the daily job anyway). No production data exists yet; the rule stays for any environment with data.
-9. **Billing start choices on lease creation.** `lease_start` (bill every period), `current_period` (bill from the period containing today; default for leases that already started) or `next_period` (the tenant has paid for the current period). Upcoming leases only allow `lease_start`.
+7. **Cancel a mistaken lease.** The owner, or a manager with `leases.manage` AND `charges.manage` (+ `tenants.view`, in scope; cancelling voids invoices, so it needs the void power of decision 6), may cancel a lease only while it is upcoming or still in its first rent period (today <= first `period_end`) and has no succeeded payments. A cancelled lease accepts no payments, charges or dues. Cancelling sets status `ended`, `terminated_on = starts_on - 1 day` (a zero-length lease, excluded from overlap and billing) and voids every unpaid invoice through the normal void journal, in one transaction, audited as `lease.cancelled`. A new lease with the same start can then be created. Isolated in `Payments\Actions\CancelLease`.
+8. **Billing start for existing leases (backfill).** Migration `000010` sets `billing_starts_on` for leases that exist before 3a: active leases bill from the next period start after today (Lagos), because rent is paid in advance (`due_on = period_start`) and the current period is already due and usually already paid outside Ibudo; upcoming and ended leases keep `starts_on` (ended leases are never billed by the daily job anyway). No production data exists yet; the rule stays for any environment with data.
+9. **Billing start choices on lease creation.** `lease_start` (bill every period), `current_period` (bill from the period containing today) or `next_period` (the tenant has paid for the current period). A backdated lease's current period must be explicitly billed or skipped: for leases that already started there is no preselected option and the server requires a choice. Upcoming leases only allow `lease_start` (the choice is hidden).
 
 ## Global Constraints
 
@@ -33,13 +33,13 @@ Implemented now as described; each is isolated so a different answer changes one
 - Ledger accounts: `tenant_receivable` per lease (`owner_type = 'lease'`), `landlord_payable` per landlord (`owner_type = 'landlord'`), via `Billing\Accounting\LeaseAccounts`. Issue: Dr receivable / Cr payable. Offline payment: Dr payable / Cr receivable. Void and reversal post the mirror journal.
 - Dates: "today" is `BusinessDate::today()` (`Africa/Lagos`). Date-cast attributes are UTC midnight while `BusinessDate::today()` is Lagos midnight, so compare dates with `->toDateString()` strings, never Carbon instant comparisons across the two.
 - Periods: period k starts at `starts_on->addMonthsNoOverflow(k * months)` (annual 12, biannual 6, quarterly 3, monthly 1), always computed from `starts_on` (no drift); `period_end = min(next start - 1 day, ends_on)`; `due_on = period_start`; issued when `period_start - landlord.invoice_lead_days <= today`; skipped when `period_start < billing_starts_on`; never issued when `period_start > coalesce(terminated_on, ends_on)` (inclusive last day). Leases are `active` until today > last day.
-- Idempotency: one period invoice per `(lease_id, period_start)` (partial unique index `WHERE kind = 'period'`, void invoices included so a voided period is never re-billed); `GenerateInvoices` and `AllocateLeasePayments` lock the lease row (`lockForUpdate`) and are safe to run repeatedly. User-submitted money writes (`payments.store`, one-off `invoices.store`) require a hidden `idempotency_key` (UUID from `crypto.randomUUID()`, regenerated each time the dialog opens), stored with unique indexes `payments (landlord_id, idempotency_key)` and `invoices (landlord_id, idempotency_key)`; a repeated key returns the existing record with no second write, audit or toast "already recorded".
+- Idempotency: one period invoice per `(lease_id, period_start)` (partial unique index `WHERE kind = 'period'`, void invoices included so a voided period is never re-billed); `GenerateInvoices` and `AllocateLeasePayments` lock the lease row (`lockForUpdate`) and are safe to run repeatedly. User-submitted money writes (`payments.store`, one-off `invoices.store`) require a hidden `idempotency_key` (UUID from `crypto.randomUUID()`, regenerated each time the dialog opens), stored with unique indexes `payments (landlord_id, idempotency_key)` and `invoices (landlord_id, idempotency_key)`; a repeated key returns the existing record with no second write, audit or toast "already recorded"; a key already used for a different lease (stale form or crafted request, including the cross-lease unique-index race) is a validation error on `idempotency_key`.
 - Allocation (spec 5.7): unallocated money of `succeeded` payments, oldest `paid_on` then id first, applied to `open`/`partially_paid` invoices by `due_on` then id, within an invoice lines ordered rent, dues, late_fee, one_off, then line id.
 - Void: allowed for the owner or a manager with `charges.manage` (plus `tenants.view` and property scope), only when `paid_amount = 0`. A voided period invoice blocks re-issue of that period because the unique key includes void rows. Reverse: only `succeeded` payments, reason required; allocations deleted then allocation re-run.
 - Permissions: `charges.manage`, `payments.view`, `payments.record_offline` become assignable; each requires `tenants.view` (server rule + UI auto-check, same as existing dependents). Policies check `tenants.view` AND the action permission AND property scope via `LandlordAccess::allows($user, $landlordId, $permission, $propertyId)`. Owners pass every check.
 - Authorization before validation: FormRequests `authorize()` via the policy, and controllers call `Gate::authorize`. Out-of-scope or foreign records return 403 (policy); tenant-side foreign leases return 404.
-- Audit: every Billing/Payments write is recorded with `AuditLogger::record($action, $subject, $before, $after, $landlordId)` for owners and managers alike (the row a manager write produces is identical to what `ManagerAudit` writes; owners are audited too because these are money writes, same precedent as tenant invites). Lease writes stay on `ManagerAudit`. Action names: `charge_template.created|updated|deleted`, `invoice.one_off_created`, `invoice.voided`, `payment.recorded`, `payment.reversed`, `lease.cancelled`.
-- Billing start (`leases.billing_starts_on`) is always a period boundary computed server-side from the lease-create choice `billing_start` (`App\Modules\Tenancy\Enums\BillingStart`): `lease_start` = `starts_on`; `current_period` = the last period start <= today (Lagos), via `LeasePeriod::currentStart()`; `next_period` ("Tenant has paid for the current period") = the first period start strictly after today, via `LeasePeriod::firstStartAfter()`. Upcoming leases (`starts_on` > today) only allow `lease_start` (validated and enforced in `CreateLease`; the UI hides the choice). When omitted: `current_period` if the lease has started, else `lease_start`. Never user-entered as a date. `CreateLease` asserts `LeasePeriod::isPeriodStart()` before saving.
+- Audit: every Billing/Payments write is recorded with `AuditLogger::record($action, $subject, $before, $after, $landlordId)` for owners and managers alike (the row a manager write produces is identical to what `ManagerAudit` writes; owners are audited too because these are money writes, same precedent as tenant invites). Lease writes stay on `ManagerAudit` (`lease.created`, `lease.ended`, `lease.last_day_changed`). Action names: `charge_template.created|updated|deleted`, `invoice.one_off_created`, `invoice.voided`, `payment.recorded`, `payment.reversed`, `lease.cancelled`.
+- Billing start (`leases.billing_starts_on`) is always a period boundary computed server-side from the lease-create choice `billing_start` (`App\Modules\Tenancy\Enums\BillingStart`): `lease_start` = `starts_on`; `current_period` = the last period start <= today (Lagos), via `LeasePeriod::currentStart()`; `next_period` ("Tenant has paid for the current period") = the first period start strictly after today, via `LeasePeriod::firstStartAfter()`. Upcoming leases (`starts_on` > today) only allow `lease_start` (validated, and enforced in `CreateLease` with `BillingStartNotAllowedException`; the UI hides the choice and omitting it means `lease_start`). For leases that already started, `billing_start` is required and has no preselected option. Never user-entered as a date. `CreateLease` asserts `LeasePeriod::isPeriodStart()` before saving.
 - Ledger references: `Relation::morphMap(['invoice' => Invoice::class])` (Billing) and `['payment' => Payment::class]` (Payments) are registered so append-only `journals.reference_type` never stores class names.
 - Stale-tab guard (main, PR #5): `resources/js/hooks/use-landlord-header.ts` adds `X-Landlord-Id` to every non-GET Inertia visit and `ResolveCurrentLandlord::HEADER` redirects to the dashboard with an error toast on mismatch. Every new landlord-context write route in this plan is covered automatically (no per-form work); all writes, including the multipart proof upload, go through Inertia `<Form>`/router so they carry the header. GET downloads (CSV, proof) are safe methods and are not checked. Tests that post without the header still pass (the guard only acts when the header is present).
 - Landlord routes use `PortfolioServiceProvider::LANDLORD_MIDDLEWARE`; tenant routes use `TenancyServiceProvider::TENANT_MIDDLEWARE` and are scoped strictly by `tenants.user_id`.
@@ -58,6 +58,7 @@ Implemented now as described; each is isolated so a different answer changes one
 - **Invoice generation runs inside the lease-creation transaction:** a billing failure rolls back lease creation (safer than a lease with missing invoices). The daily command logs and skips failing leases.
 - **`local` disk has `serve => true`:** Laravel serves files from it only via signed URLs, which this code never generates; proofs are read only through the authorized route.
 - **Currency is NGN everywhere in input parsing** (`MoneyAmount` parses as NGN, as `LeaseRequest` already did). Multi-currency input stays deferred.
+- **Cancel racing a payment or charge:** the policy refuses writes on a cancelled lease; if a cancel commits between the policy check and the write, the action re-checks under the lease lock and throws `LogicException` (a 500 for that rare request, nothing written).
 - **Save + audit not in one transaction** (same as 2b, Phase 8 item): money writes commit, then the audit row is inserted.
 
 ## Deferred to 3b
@@ -76,6 +77,7 @@ Implemented now as described; each is isolated so a different answer changes one
 app/Support/
   Money.php                                  (modify) input cap, toDecimalString(PHP_INT_MIN)
   Rules/MoneyAmount.php                      shared validation rule for typed amounts
+  IdempotencyKeyConflict.php                 key reused for a different lease (Payments and Billing)
 app/Modules/Ledger/
   Enums/{AccountKind,EntryDirection}.php
   Models/{LedgerAccount,Journal,LedgerEntry}.php
@@ -89,11 +91,12 @@ app/Modules/Tenancy/
   Events/LeaseCreated.php
   Models/Lease.php                           (modify) terminated_on, billing_starts_on, clampToTerm(), lastDay()
   Actions/{CreateLease,EndLease}.php         (modify) billing start, termination date, overlap fix, event
-  Actions/BackfillBillingStart.php           billing start for pre-3a leases (called by migration 000010)
+  Exceptions/{BillingStartNotAllowedException,PeriodOutOfRangeException}.php
+  Queries/LandlordOverview.php, Http/Controllers/MyHomesController.php   (modify) use the last day
   Console/SyncLeaseStatuses.php              (modify) ends leases once today > last day
   Http/Requests/{LeaseRequest,EndLeaseRequest}.php
   Http/Controllers/{LeaseController,TenantController}.php   (modify)
-  Policies/LeasePolicy.php                   (modify) view()
+  Policies/LeasePolicy.php                   (modify) view(), cancel()
   Queries/LeaseUnitOccupancy.php             (modify) activeLeaseIds()
 app/Modules/Portfolio/
   Enums/LandlordPermission.php               (modify) assignable + needsTenantsView()
@@ -150,7 +153,7 @@ tests/Concerns/AssertsLedgerInvariants.php
 tests/Unit/Support/MoneyTest.php             (modify)
 tests/Feature/Support/MoneyAmountRuleTest.php
 tests/Feature/Ledger/PostJournalTest.php
-tests/Feature/Tenancy/{LeaseTerminationTest,BackfillBillingStartTest,LeaseTest,ManagerTenancyAccessTest,SyncLeaseStatusesTest}.php
+tests/Feature/Tenancy/{LeaseTerminationTest,BillingStartBackfillTest,LeaseTest,ManagerTenancyAccessTest,SyncLeaseStatusesTest}.php
 tests/Feature/Billing/{LeaseScheduleTest,GenerateInvoicesTest,OneOffAndVoidTest,BillingPolicyTest,ChargeTemplateHttpTest,InvoiceHttpTest}.php
 tests/Feature/Payments/{AllocationTest,PaymentPolicyTest,PaymentHttpTest,LeaseAccountPageTest,PaymentListTest,TenantLeasePageTest,CancelLeaseTest,LedgerInvariantTest}.php
 tests/Feature/Portfolio/ManagerManagementTest.php  (modify) payments.view now assignable
@@ -1119,26 +1122,25 @@ git commit -m "feat(ledger): append-only double-entry ledger with balanced posti
 ### Task 3: Lease last day, `billing_starts_on` + backfill, overlap fix, `LeaseCreated` event
 
 **Files:**
-- Create: `database/migrations/2026_12_08_000010_add_billing_dates_to_leases_table.php`, `app/Modules/Tenancy/Actions/BackfillBillingStart.php`, `tests/Feature/Tenancy/BackfillBillingStartTest.php`, `app/Modules/Tenancy/Enums/BillingStart.php`, `app/Modules/Tenancy/Events/LeaseCreated.php`, `app/Modules/Tenancy/Http/Requests/EndLeaseRequest.php`, `tests/Feature/Tenancy/LeaseTerminationTest.php`
-- Modify: `app/Modules/Tenancy/Models/Lease.php`, `app/Modules/Tenancy/Enums/LeasePeriod.php`, `app/Modules/Tenancy/Actions/CreateLease.php`, `app/Modules/Tenancy/Actions/EndLease.php`, `app/Modules/Tenancy/Console/SyncLeaseStatuses.php`, `app/Modules/Tenancy/Http/Requests/LeaseRequest.php`, `app/Modules/Tenancy/Http/Controllers/LeaseController.php`, `app/Modules/Tenancy/Http/Controllers/TenantController.php`, `database/factories/LeaseFactory.php`, `resources/js/components/confirm-action.tsx`, `resources/js/pages/tenants/show.tsx`, `resources/js/pages/leases/create.tsx`, `resources/js/types/portfolio.ts`, `tests/Feature/Tenancy/LeaseTest.php`, `tests/Feature/Tenancy/ManagerTenancyAccessTest.php`, `tests/Feature/Tenancy/SyncLeaseStatusesTest.php`
-- Test: `tests/Feature/Tenancy/LeaseTerminationTest.php`, `tests/Feature/Tenancy`
+- Create: `database/migrations/2026_12_08_000010_add_billing_dates_to_leases_table.php`, `app/Modules/Tenancy/Enums/BillingStart.php`, `app/Modules/Tenancy/Exceptions/BillingStartNotAllowedException.php`, `app/Modules/Tenancy/Exceptions/PeriodOutOfRangeException.php`, `app/Modules/Tenancy/Events/LeaseCreated.php`, `app/Modules/Tenancy/Http/Requests/EndLeaseRequest.php`, `tests/Feature/Tenancy/LeaseTerminationTest.php`, `tests/Feature/Tenancy/BillingStartBackfillTest.php`
+- Modify: `app/Modules/Tenancy/Models/Lease.php`, `app/Modules/Tenancy/Enums/LeasePeriod.php`, `app/Modules/Tenancy/Actions/CreateLease.php`, `app/Modules/Tenancy/Actions/EndLease.php`, `app/Modules/Tenancy/Console/SyncLeaseStatuses.php`, `app/Modules/Tenancy/Queries/LandlordOverview.php`, `app/Modules/Tenancy/Http/Controllers/MyHomesController.php`, `app/Modules/Tenancy/Http/Requests/LeaseRequest.php`, `app/Modules/Tenancy/Http/Controllers/LeaseController.php`, `app/Modules/Tenancy/Http/Controllers/TenantController.php`, `database/factories/LeaseFactory.php`, `resources/js/components/confirm-action.tsx`, `resources/js/pages/tenants/show.tsx`, `resources/js/pages/leases/create.tsx`, `resources/js/types/portfolio.ts`, `tests/Feature/Tenancy/LeaseTest.php`, `tests/Feature/Tenancy/ManagerTenancyAccessTest.php`, `tests/Feature/Tenancy/SyncLeaseStatusesTest.php`
+- Test: `tests/Feature/Tenancy/LeaseTerminationTest.php`, `tests/Feature/Tenancy/BillingStartBackfillTest.php`, `tests/Feature/Tenancy`
 
 **Interfaces:**
-- Consumes: `BusinessDate::today()`, `LeasePolicy::update()`, `ManagerAudit`.
+- Consumes: `BusinessDate::today()`, `LeasePolicy::update()`, `ManagerAudit`, `LeaseOverlapException`.
 - Produces:
-  - `leases.terminated_on` (date, nullable; tenant's inclusive last day; `starts_on - 1 day` marks a cancelled zero-length lease, Task 13) and `leases.billing_starts_on` (date, not null, `>= starts_on`, always a period boundary).
-  - `BackfillBillingStart::handle(CarbonImmutable $today): int` (active leases -> start of the period containing today; others -> `starts_on`), run by migration `000010`.
-  - `Lease::$terminated_on: ?CarbonImmutable`, `Lease::$billing_starts_on: CarbonImmutable`, `Lease::clampToTerm(CarbonImmutable): CarbonImmutable`, `Lease::lastDay(): CarbonImmutable` (`terminated_on ?? ends_on`).
-  - `LeasePeriod::months(): int` (12, 6, 3, 1); `LeasePeriod::currentStart(CarbonImmutable $startsOn, CarbonImmutable $day): CarbonImmutable` (last start <= day, `starts_on` if day is earlier); `LeasePeriod::firstStartAfter(CarbonImmutable $startsOn, CarbonImmutable $day): CarbonImmutable`; both throw `InvalidArgumentException` past 1200 periods; `LeasePeriod::isPeriodStart(CarbonImmutable $startsOn, CarbonImmutable $date): bool`.
-  - `enum BillingStart: string { LeaseStart='lease_start'; CurrentPeriod='current_period'; NextPeriod='next_period'; label(): string; static options(): list<array{value: string, label: string}>; static defaultFor(CarbonImmutable $startsOn, CarbonImmutable $today): self }`
+  - `leases.terminated_on` (date, nullable; tenant's inclusive last day; `starts_on - 1 day` marks a cancelled zero-length lease, Task 13) and `leases.billing_starts_on` (date, not null, `>= starts_on`, always a period boundary). Migration `000010` backfills both with frozen query-builder code (no app classes): active leases bill from the next period start after today (Lagos); upcoming and ended leases from `starts_on`; pre-3a leases ended before they started get the cancelled marker.
+  - `Lease::$terminated_on: ?CarbonImmutable`, `Lease::$billing_starts_on: CarbonImmutable`, `Lease::clampToTerm(CarbonImmutable): CarbonImmutable`, `Lease::lastDay(): CarbonImmutable` (`terminated_on ?? ends_on`), `Lease::isCancelled(): bool` (last day before start), `Lease::firstPeriodEnd(): CarbonImmutable`.
+  - `LeasePeriod::months(): int` (12, 6, 3, 1); `LeasePeriod::currentStart(CarbonImmutable $startsOn, CarbonImmutable $day): CarbonImmutable` (last start <= day, `starts_on` if day is earlier); `LeasePeriod::firstStartAfter(CarbonImmutable $startsOn, CarbonImmutable $day): CarbonImmutable`; both throw `PeriodOutOfRangeException` (extends `InvalidArgumentException`) past 1200 periods; `LeasePeriod::isPeriodStart(CarbonImmutable $startsOn, CarbonImmutable $date): bool`.
+  - `enum BillingStart: string { LeaseStart='lease_start'; CurrentPeriod='current_period'; NextPeriod='next_period'; label(): string; static options(): list<array{value: string, label: string}> }`
   - `App\Modules\Tenancy\Events\LeaseCreated { public readonly Lease $lease }`, dispatched inside the `CreateLease` transaction after save.
-  - `CreateLease::handle(Unit, Tenant, CarbonImmutable $startsOn, CarbonImmutable $endsOn, LeasePeriod, Money $rent, BillingStart $billingStart = BillingStart::LeaseStart): Lease`
-  - `EndLease::handle(Lease $lease, CarbonImmutable $lastDay): void` (sets `terminated_on`; status becomes `ended` only when the last day is before today, otherwise stays `active`/`upcoming`; throws `InvalidArgumentException` outside the term, `LogicException` when already ended or a last day is already set)
-  - `leases:sync-statuses` ends leases whose `coalesce(terminated_on, ends_on) < today`; `CreateLease` stale-ending uses the same date.
+  - `CreateLease::handle(Unit, Tenant, CarbonImmutable $startsOn, CarbonImmutable $endsOn, LeasePeriod, Money $rent, BillingStart $billingStart = BillingStart::LeaseStart): Lease` (throws `BillingStartNotAllowedException` for a non-`lease_start` choice on an upcoming lease)
+  - `EndLease::handle(Lease $lease, ?CarbonImmutable $lastDay): void`: sets, changes or (with `null`) clears `terminated_on` on an active lease; a first last day before today ends the lease now, otherwise it stays active; a changed last day must be >= today; refuses upcoming (`Cancel an upcoming lease instead of ending it.`) and ended leases; overlap-checks the new last day against the unit's other leases (`LeaseOverlapException`). Locks the unit row, then the lease row (same order as `CreateLease`).
+  - `leases:sync-statuses` ends leases whose `coalesce(terminated_on, ends_on) < today`; `CreateLease` stale-ending uses the same date. Dashboard "ending soon" and My homes use the last day.
   - Overlap: a lease blocks `[starts_on, coalesce(terminated_on, ends_on)]` inclusive; zero-length (cancelled) leases never block.
-  - `POST leases/{lease}/end` accepts optional `terminated_on` (`Y-m-d`); `POST leases` accepts optional `billing_start` (`lease_start` | `current_period` | `next_period`; upcoming leases only `lease_start`); `leases.create` gets `billingStarts` options and `today` props.
+  - `POST leases/{lease}/end` accepts optional `terminated_on` (`Y-m-d`) or `undo=1`; audit `lease.ended` (first last day) or `lease.last_day_changed` (change or undo). `POST leases` takes `billing_start` (`lease_start` | `current_period` | `next_period`): required when `starts_on <= today` (message `Choose which rent periods to bill.`), only `lease_start` for upcoming leases, `lease_start` when omitted for an upcoming lease. `leases.create` gets `billingStarts` options and `today` props.
   - `ConfirmAction` accepts optional `children` (extra form fields rendered above the buttons).
-  - tenants.show lease rows gain `terminated_on: string|null`, `default_last_day: string`; `can_end` is false once a last day is set.
+  - tenants.show lease rows gain `terminated_on: string|null`, `default_last_day: string`, `min_last_day: string` (today), `can_change_last_day: bool`; `can_end` is true only for active leases without a last day.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -1149,21 +1151,30 @@ Create `tests/Feature/Tenancy/LeaseTerminationTest.php`:
 
 namespace Tests\Feature\Tenancy;
 
+use App\Modules\Admin\Models\AuditLog;
+use App\Modules\Billing\Actions\GenerateInvoices;
+use App\Modules\Billing\Models\Invoice;
+use App\Modules\Portfolio\Enums\LandlordPermission;
+use App\Modules\Portfolio\Enums\ManagerScope;
 use App\Modules\Portfolio\Models\Property;
 use App\Modules\Portfolio\Models\Unit;
+use App\Modules\Tenancy\Enums\LeasePeriod;
 use App\Modules\Tenancy\Enums\LeaseStatus;
 use App\Modules\Tenancy\Events\LeaseCreated;
 use App\Modules\Tenancy\Models\Lease;
 use App\Modules\Tenancy\Models\Tenant;
+use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Event;
+use Inertia\Testing\AssertableInertia;
 use Tests\Concerns\CreatesLandlords;
+use Tests\Concerns\CreatesManagers;
 use Tests\TestCase;
 
 class LeaseTerminationTest extends TestCase
 {
-    use CreatesLandlords, RefreshDatabase;
+    use CreatesLandlords, CreatesManagers, RefreshDatabase;
 
     protected function setUp(): void
     {
@@ -1210,9 +1221,6 @@ class LeaseTerminationTest extends TestCase
         $this->assertSame('2027-01-15', $lease->terminated_on?->toDateString());
         $this->assertSame('2027-01-15', $lease->lastDay()->toDateString());
 
-        $this->actingAs($lease->tenant->landlord->owner)->post(route('leases.end', $lease))
-            ->assertSessionHasErrors(['lease' => 'This lease already has a last day.']);
-
         $this->travelTo(Carbon::parse('2027-01-16 00:05:00', 'Africa/Lagos'));
         $this->artisan('leases:sync-statuses')->assertSuccessful();
         $this->assertSame(LeaseStatus::Ended, $lease->fresh()?->status);
@@ -1251,14 +1259,63 @@ class LeaseTerminationTest extends TestCase
         $this->assertNull($lease->fresh()?->terminated_on);
     }
 
-    public function test_upcoming_lease_defaults_its_last_day_to_its_start(): void
+    public function test_an_upcoming_lease_cannot_be_ended(): void
     {
         $lease = $this->lease(['starts_on' => '2027-03-01', 'ends_on' => '2027-12-31', 'status' => LeaseStatus::Upcoming]);
 
-        $this->actingAs($lease->tenant->landlord->owner)->post(route('leases.end', $lease))->assertSessionHasNoErrors();
+        $this->actingAs($lease->tenant->landlord->owner)->post(route('leases.end', $lease))
+            ->assertSessionHasErrors(['lease' => 'Cancel an upcoming lease instead of ending it.']);
 
-        $this->assertSame('2027-03-01', $lease->fresh()?->terminated_on?->toDateString());
-        $this->assertSame(LeaseStatus::Upcoming, $lease->fresh()?->status);
+        $this->assertNull($lease->fresh()?->terminated_on);
+        $this->actingAs($lease->tenant->landlord->owner)->get(route('tenants.show', $lease->tenant))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('leases.0.can_end', false)->where('leases.0.can_change_last_day', false));
+    }
+
+    public function test_last_day_can_be_changed_or_cleared_while_the_lease_is_active(): void
+    {
+        $lease = $this->lease(['period' => LeasePeriod::Monthly]);
+        $landlord = $lease->tenant->landlord;
+        $landlord->forceFill(['invoice_lead_days' => 60])->save();
+        $manager = $this->createManager($landlord, ManagerScope::All, [LandlordPermission::TenantsView, LandlordPermission::LeasesManage])->manager;
+
+        $this->actingAs($manager)->post(route('leases.end', $lease), ['terminated_on' => '2027-03-31'])->assertSessionHasNoErrors();
+        app(GenerateInvoices::class)->handle($lease);
+        $this->assertSame(3, Invoice::where('lease_id', $lease->id)->count());
+
+        // Moving it earlier keeps already-issued invoices (the landlord voids them if needed).
+        $this->actingAs($manager)->post(route('leases.end', $lease), ['terminated_on' => '2027-02-28'])->assertSessionHasNoErrors();
+        $this->assertSame('2027-02-28', $lease->fresh()?->terminated_on?->toDateString());
+        $this->assertSame(LeaseStatus::Active, $lease->fresh()?->status);
+        $this->assertSame(3, Invoice::where('lease_id', $lease->id)->count());
+        $log = AuditLog::query()->where('action', 'lease.last_day_changed')->firstOrFail();
+        $this->assertSame(['status' => 'active', 'terminated_on' => '2027-03-31'], $log->before);
+        $this->assertSame(['status' => 'active', 'terminated_on' => '2027-02-28'], $log->after);
+
+        $this->actingAs($manager)->post(route('leases.end', $lease), ['terminated_on' => '2027-01-10'])
+            ->assertSessionHasErrors(['lease' => 'A new last day cannot be in the past.']);
+
+        $this->actingAs($manager)->post(route('leases.end', $lease), ['undo' => '1'])->assertSessionHasNoErrors();
+        $this->assertNull($lease->fresh()?->terminated_on);
+        $this->assertSame(LeaseStatus::Active, $lease->fresh()?->status);
+
+        $this->actingAs($manager)->post(route('leases.end', $lease), ['undo' => '1'])
+            ->assertSessionHasErrors(['lease' => 'This lease has no last day to undo.']);
+    }
+
+    public function test_moving_or_clearing_the_last_day_respects_the_next_lease(): void
+    {
+        $lease = $this->lease();
+        $owner = $lease->tenant->landlord->owner;
+        $this->actingAs($owner)->post(route('leases.end', $lease), ['terminated_on' => '2027-03-31'])->assertSessionHasNoErrors();
+        $this->actingAs($owner)->post(route('leases.store'), $this->payload($lease, ['starts_on' => '2027-04-01', 'ends_on' => '2028-03-31']))
+            ->assertSessionHasNoErrors();
+
+        $this->actingAs($owner)->post(route('leases.end', $lease), ['undo' => '1'])
+            ->assertSessionHasErrors(['lease' => 'This unit already has a lease in that period.']);
+        $this->actingAs($owner)->post(route('leases.end', $lease), ['terminated_on' => '2027-04-15'])
+            ->assertSessionHasErrors(['lease' => 'This unit already has a lease in that period.']);
+        $this->actingAs($owner)->post(route('leases.end', $lease), ['terminated_on' => '2027-03-20'])
+            ->assertSessionHasNoErrors();
     }
 
     public function test_last_day_blocks_new_leases_through_that_day_inclusive(): void
@@ -1280,7 +1337,7 @@ class LeaseTerminationTest extends TestCase
         $lease = $this->lease(['starts_on' => '2026-01-01', 'ends_on' => '2026-12-31', 'status' => LeaseStatus::Ended]);
 
         $this->actingAs($lease->tenant->landlord->owner)
-            ->post(route('leases.store'), $this->payload($lease, ['starts_on' => '2026-06-01', 'ends_on' => '2027-05-31']))
+            ->post(route('leases.store'), $this->payload($lease, ['starts_on' => '2026-06-01', 'ends_on' => '2027-05-31', 'billing_start' => 'lease_start']))
             ->assertSessionHasErrors('starts_on');
     }
 
@@ -1289,7 +1346,7 @@ class LeaseTerminationTest extends TestCase
         $cases = [
             // [starts_on, ends_on, period, billing_start, expected billing_starts_on]; today is 2027-01-15.
             ['2026-07-01', '2027-06-30', 'monthly', 'lease_start', '2026-07-01'],
-            ['2026-06-01', '2027-05-31', 'monthly', null, '2027-01-01'],
+            ['2026-06-01', '2027-05-31', 'monthly', 'current_period', '2027-01-01'],
             ['2026-06-01', '2027-05-31', 'monthly', 'next_period', '2027-02-01'],
             ['2026-12-15', '2027-12-14', 'monthly', 'current_period', '2027-01-15'],
             ['2026-12-15', '2027-12-14', 'monthly', 'next_period', '2027-02-15'],
@@ -1316,13 +1373,19 @@ class LeaseTerminationTest extends TestCase
         }
 
         $existing = $this->lease(['starts_on' => '2025-01-01', 'ends_on' => '2025-12-31', 'status' => LeaseStatus::Ended]);
-        $this->actingAs($existing->tenant->landlord->owner)
+        $owner = $existing->tenant->landlord->owner;
+
+        // A lease that already started must state explicitly whether its current period is billed.
+        $this->actingAs($owner)
+            ->post(route('leases.store'), $this->payload($existing, ['starts_on' => '2026-06-01', 'ends_on' => '2027-05-31', 'period' => 'monthly']))
+            ->assertSessionHasErrors(['billing_start' => 'Choose which rent periods to bill.']);
+        $this->actingAs($owner)
             ->post(route('leases.store'), $this->payload($existing, ['billing_start' => '2027-01-15']))
             ->assertSessionHasErrors('billing_start');
 
         // Upcoming leases (the payload starts 2027-03-01) are only billed from their start.
         foreach (['current_period', 'next_period'] as $choice) {
-            $this->actingAs($existing->tenant->landlord->owner)
+            $this->actingAs($owner)
                 ->post(route('leases.store'), $this->payload($existing, ['billing_start' => $choice]))
                 ->assertSessionHasErrors(['billing_start' => 'A lease that has not started yet is billed from its start.']);
         }
@@ -1331,17 +1394,17 @@ class LeaseTerminationTest extends TestCase
 
     public function test_period_boundary_helpers(): void
     {
-        $startsOn = \Carbon\CarbonImmutable::parse('2027-01-31');
+        $startsOn = CarbonImmutable::parse('2027-01-31');
 
-        $this->assertSame('2027-02-28', \App\Modules\Tenancy\Enums\LeasePeriod::Monthly->firstStartAfter($startsOn, \Carbon\CarbonImmutable::parse('2027-02-10'))->toDateString());
-        $this->assertSame('2027-03-31', \App\Modules\Tenancy\Enums\LeasePeriod::Monthly->firstStartAfter($startsOn, \Carbon\CarbonImmutable::parse('2027-02-28'))->toDateString());
-        $this->assertSame('2027-01-31', \App\Modules\Tenancy\Enums\LeasePeriod::Monthly->firstStartAfter($startsOn, \Carbon\CarbonImmutable::parse('2027-01-01'))->toDateString());
-        $this->assertSame('2027-02-28', \App\Modules\Tenancy\Enums\LeasePeriod::Monthly->currentStart($startsOn, \Carbon\CarbonImmutable::parse('2027-03-30'))->toDateString());
-        $this->assertSame('2027-03-31', \App\Modules\Tenancy\Enums\LeasePeriod::Monthly->currentStart($startsOn, \Carbon\CarbonImmutable::parse('2027-03-31'))->toDateString());
-        $this->assertSame('2027-01-31', \App\Modules\Tenancy\Enums\LeasePeriod::Monthly->currentStart($startsOn, \Carbon\CarbonImmutable::parse('2026-12-01'))->toDateString());
-        $this->assertTrue(\App\Modules\Tenancy\Enums\LeasePeriod::Monthly->isPeriodStart($startsOn, \Carbon\CarbonImmutable::parse('2027-04-30')));
-        $this->assertFalse(\App\Modules\Tenancy\Enums\LeasePeriod::Monthly->isPeriodStart($startsOn, \Carbon\CarbonImmutable::parse('2027-04-29')));
-        $this->assertFalse(\App\Modules\Tenancy\Enums\LeasePeriod::Annual->isPeriodStart($startsOn, \Carbon\CarbonImmutable::parse('2027-02-28')));
+        $this->assertSame('2027-02-28', LeasePeriod::Monthly->firstStartAfter($startsOn, CarbonImmutable::parse('2027-02-10'))->toDateString());
+        $this->assertSame('2027-03-31', LeasePeriod::Monthly->firstStartAfter($startsOn, CarbonImmutable::parse('2027-02-28'))->toDateString());
+        $this->assertSame('2027-01-31', LeasePeriod::Monthly->firstStartAfter($startsOn, CarbonImmutable::parse('2027-01-01'))->toDateString());
+        $this->assertSame('2027-02-28', LeasePeriod::Monthly->currentStart($startsOn, CarbonImmutable::parse('2027-03-30'))->toDateString());
+        $this->assertSame('2027-03-31', LeasePeriod::Monthly->currentStart($startsOn, CarbonImmutable::parse('2027-03-31'))->toDateString());
+        $this->assertSame('2027-01-31', LeasePeriod::Monthly->currentStart($startsOn, CarbonImmutable::parse('2026-12-01'))->toDateString());
+        $this->assertTrue(LeasePeriod::Monthly->isPeriodStart($startsOn, CarbonImmutable::parse('2027-04-30')));
+        $this->assertFalse(LeasePeriod::Monthly->isPeriodStart($startsOn, CarbonImmutable::parse('2027-04-29')));
+        $this->assertFalse(LeasePeriod::Annual->isPeriodStart($startsOn, CarbonImmutable::parse('2027-02-28')));
     }
 
     public function test_lease_created_event_is_dispatched(): void
@@ -1356,19 +1419,80 @@ class LeaseTerminationTest extends TestCase
         Event::assertDispatched(LeaseCreated::class, fn (LeaseCreated $event) => $event->lease->is($created));
     }
 
-    public function test_tenant_page_offers_a_default_last_day(): void
+    public function test_tenant_page_offers_end_and_change_actions(): void
     {
         $lease = $this->lease();
+        $owner = $lease->tenant->landlord->owner;
 
-        $this->actingAs($lease->tenant->landlord->owner)->get(route('tenants.show', $lease->tenant))
-            ->assertInertia(fn ($page) => $page
+        $this->actingAs($owner)->get(route('tenants.show', $lease->tenant))
+            ->assertInertia(fn (AssertableInertia $page) => $page
                 ->where('leases.0.default_last_day', '2027-01-15')
-                ->where('leases.0.terminated_on', null));
+                ->where('leases.0.terminated_on', null)
+                ->where('leases.0.can_end', true)
+                ->where('leases.0.can_change_last_day', false));
+
+        $this->actingAs($owner)->post(route('leases.end', $lease), ['terminated_on' => '2027-03-31']);
+
+        $this->actingAs($owner)->get(route('tenants.show', $lease->tenant))
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('leases.0.terminated_on', '2027-03-31')
+                ->where('leases.0.can_end', false)
+                ->where('leases.0.can_change_last_day', true)
+                ->where('leases.0.min_last_day', '2027-01-15'));
     }
 }
 ```
 
-In `tests/Feature/Tenancy/LeaseTest.php` replace `test_landlord_can_end_lease`, `test_upcoming_lease_can_be_ended` and `test_unit_can_be_leased_again_after_lease_ended_early`:
+Create `tests/Feature/Tenancy/BillingStartBackfillTest.php` (runs migration `000010` down and up again over existing leases):
+
+```php
+<?php
+
+namespace Tests\Feature\Tenancy;
+
+use App\Modules\Tenancy\Enums\LeasePeriod;
+use App\Modules\Tenancy\Enums\LeaseStatus;
+use App\Modules\Tenancy\Models\Lease;
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
+use Tests\TestCase;
+
+class BillingStartBackfillTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_existing_leases_get_a_billing_start_and_last_day(): void
+    {
+        $this->travelTo(Carbon::parse('2027-01-15 10:00:00', 'Africa/Lagos'));
+        $monthly = Lease::factory()->create(['starts_on' => '2026-03-01', 'ends_on' => '2027-02-28', 'period' => LeasePeriod::Monthly, 'status' => LeaseStatus::Active]);
+        $quarterly = Lease::factory()->create(['starts_on' => '2026-11-10', 'ends_on' => '2027-11-09', 'period' => LeasePeriod::Quarterly, 'status' => LeaseStatus::Active]);
+        $upcoming = Lease::factory()->create(['starts_on' => '2027-03-01', 'ends_on' => '2028-02-29', 'status' => LeaseStatus::Upcoming]);
+        $ended = Lease::factory()->create(['starts_on' => '2025-01-01', 'ends_on' => '2025-12-31', 'status' => LeaseStatus::Ended, 'ended_at' => '2026-01-01 00:00:00']);
+        $endedEarly = Lease::factory()->create(['starts_on' => '2026-01-01', 'ends_on' => '2026-12-31', 'status' => LeaseStatus::Ended, 'ended_at' => '2026-06-10 12:00:00']);
+        $endedBeforeStart = Lease::factory()->create(['starts_on' => '2027-03-01', 'ends_on' => '2028-02-29', 'status' => LeaseStatus::Ended, 'ended_at' => '2027-01-10 12:00:00']);
+
+        /** @var Migration $migration */
+        $migration = require database_path('migrations/2026_12_08_000010_add_billing_dates_to_leases_table.php');
+        $migration->down();
+        $migration->up();
+
+        // Active leases bill from the next period start after today (rent is due in advance).
+        $this->assertSame('2027-02-01', $monthly->fresh()?->billing_starts_on->toDateString());
+        $this->assertSame('2027-02-10', $quarterly->fresh()?->billing_starts_on->toDateString());
+        $this->assertSame('2027-03-01', $upcoming->fresh()?->billing_starts_on->toDateString());
+        $this->assertSame('2025-01-01', $ended->fresh()?->billing_starts_on->toDateString());
+        $this->assertNull($ended->fresh()?->terminated_on);
+        $this->assertSame('2026-06-10', $endedEarly->fresh()?->terminated_on?->toDateString());
+        $this->assertSame('2027-02-28', $endedBeforeStart->fresh()?->terminated_on?->toDateString());
+        $this->assertTrue($endedBeforeStart->fresh()?->isCancelled());
+    }
+}
+```
+
+In `tests/Feature/Tenancy/LeaseTest.php`:
+- add `'billing_start' => 'lease_start',` to the array in the `payload()` helper (leases that already started must choose; `lease_start` is valid for every lease)
+- replace `test_landlord_can_end_lease`, `test_upcoming_lease_can_be_ended` and `test_unit_can_be_leased_again_after_lease_ended_early`:
 
 ```php
     public function test_landlord_can_end_lease(): void
@@ -1387,8 +1511,7 @@ In `tests/Feature/Tenancy/LeaseTest.php` replace `test_landlord_can_end_lease`, 
     }
 
     /**
-     * Ending an upcoming lease sets its last day (default: its start) and leaves it upcoming; a mistaken lease is
-     * cancelled instead (Task 13).
+     * Upcoming leases are cancelled (Task 13), never ended.
      */
     public function test_upcoming_lease_can_be_ended(): void
     {
@@ -1397,10 +1520,11 @@ In `tests/Feature/Tenancy/LeaseTest.php` replace `test_landlord_can_end_lease`, 
             'starts_on' => '2027-03-01', 'ends_on' => '2027-12-31', 'status' => LeaseStatus::Upcoming,
         ]);
 
-        $this->actingAs($landlord->owner)->post(route('leases.end', $lease))->assertSessionHasNoErrors();
+        $this->actingAs($landlord->owner)->post(route('leases.end', $lease))
+            ->assertSessionHasErrors(['lease' => 'Cancel an upcoming lease instead of ending it.']);
 
         $this->assertSame(LeaseStatus::Upcoming, $lease->fresh()->status);
-        $this->assertSame('2027-03-01', $lease->fresh()->terminated_on?->toDateString());
+        $this->assertNull($lease->fresh()->terminated_on);
     }
 
     /**
@@ -1451,58 +1575,19 @@ Add to `tests/Feature/Tenancy/SyncLeaseStatusesTest.php`:
     }
 ```
 
-
-Create `tests/Feature/Tenancy/BackfillBillingStartTest.php`:
-
-```php
-<?php
-
-namespace Tests\Feature\Tenancy;
-
-use App\Modules\Tenancy\Actions\BackfillBillingStart;
-use App\Modules\Tenancy\Enums\LeasePeriod;
-use App\Modules\Tenancy\Enums\LeaseStatus;
-use App\Modules\Tenancy\Models\Lease;
-use Carbon\CarbonImmutable;
-use Illuminate\Foundation\Testing\RefreshDatabase;
-use Tests\TestCase;
-
-class BackfillBillingStartTest extends TestCase
-{
-    use RefreshDatabase;
-
-    public function test_active_leases_bill_from_the_current_period_and_others_from_their_start(): void
-    {
-        $monthly = Lease::factory()->create(['starts_on' => '2026-03-01', 'ends_on' => '2027-02-28', 'period' => LeasePeriod::Monthly, 'status' => LeaseStatus::Active]);
-        $quarterly = Lease::factory()->create(['starts_on' => '2026-11-10', 'ends_on' => '2027-11-09', 'period' => LeasePeriod::Quarterly, 'status' => LeaseStatus::Active]);
-        $upcoming = Lease::factory()->create(['starts_on' => '2027-03-01', 'ends_on' => '2028-02-29', 'status' => LeaseStatus::Upcoming]);
-        $ended = Lease::factory()->create(['starts_on' => '2025-01-01', 'ends_on' => '2025-12-31', 'status' => LeaseStatus::Ended]);
-
-        $updated = app(BackfillBillingStart::class)->handle(CarbonImmutable::parse('2027-01-15', 'Africa/Lagos'));
-
-        $this->assertSame(4, $updated);
-        $this->assertSame('2027-01-01', $monthly->fresh()?->billing_starts_on->toDateString());
-        $this->assertSame('2026-11-10', $quarterly->fresh()?->billing_starts_on->toDateString());
-        $this->assertSame('2027-03-01', $upcoming->fresh()?->billing_starts_on->toDateString());
-        $this->assertSame('2025-01-01', $ended->fresh()?->billing_starts_on->toDateString());
-    }
-}
-```
-
 - [ ] **Step 2: Run tests to verify they fail**
 
 Run: `php artisan test --env=testing tests/Feature/Tenancy`
-Expected: FAIL (no `terminated_on` column, `LeaseCreated`/`BackfillBillingStart` missing, overlap ignores ended leases).
+Expected: FAIL (no `terminated_on` column, `LeaseCreated` missing, overlap ignores ended leases, no change/undo path).
 
 - [ ] **Step 3: Migration**
 
-Create `database/migrations/2026_12_08_000010_add_billing_dates_to_leases_table.php`:
+Create `database/migrations/2026_12_08_000010_add_billing_dates_to_leases_table.php`. The backfill uses the query builder and its own period math on purpose, so later model changes never alter this migration (pending Margaret, decision 8):
 
 ```php
 <?php
 
-use App\Modules\Tenancy\Actions\BackfillBillingStart;
-use App\Support\BusinessDate;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
@@ -1510,6 +1595,9 @@ use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
+    /** Frozen copy of LeasePeriod::months() as of this migration. */
+    private const MONTHS = ['annual' => 12, 'biannual' => 6, 'quarterly' => 3, 'monthly' => 1];
+
     public function up(): void
     {
         Schema::table('leases', function (Blueprint $table) {
@@ -1519,23 +1607,37 @@ return new class extends Migration
 
         DB::statement('UPDATE leases SET billing_starts_on = starts_on');
 
-        // Leases ended early before this column existed: their last day is the (Lagos) day they were ended.
+        // Leases ended early before this column existed: their last day is the (Lagos) day they were ended; ended
+        // before they started means cancelled (zero-length marker starts_on - 1).
         DB::statement(<<<'SQL'
             UPDATE leases
-            SET terminated_on = GREATEST(starts_on, ((ended_at AT TIME ZONE 'UTC') AT TIME ZONE 'Africa/Lagos')::date)
+            SET terminated_on = CASE
+                WHEN ((ended_at AT TIME ZONE 'UTC') AT TIME ZONE 'Africa/Lagos')::date < starts_on THEN starts_on - 1
+                ELSE ((ended_at AT TIME ZONE 'UTC') AT TIME ZONE 'Africa/Lagos')::date
+            END
             WHERE status = 'ended'
               AND ended_at IS NOT NULL
               AND ((ended_at AT TIME ZONE 'UTC') AT TIME ZONE 'Africa/Lagos')::date < ends_on
             SQL);
 
-        // Existing active leases bill from the period containing today, not from their start (no back-billing of
-        // history kept outside Ibudo). Pending Margaret, decision 8.
-        app(BackfillBillingStart::class)->handle(BusinessDate::today());
+        // Active leases bill from the next period start after today: rent is due in advance, so the current
+        // period is already due and usually paid outside Ibudo.
+        $today = CarbonImmutable::now((string) config('ibudo.timezone'))->toDateString();
+
+        DB::table('leases')->where('status', 'active')->orderBy('id')->each(function (stdClass $lease) use ($today): void {
+            $startsOn = CarbonImmutable::parse((string) $lease->starts_on);
+            $step = self::MONTHS[(string) $lease->period] ?? 12;
+            $next = $startsOn;
+
+            for ($k = 1; $k <= 1200 && $next->toDateString() <= $today; $k++) {
+                $next = $startsOn->addMonthsNoOverflow($k * $step);
+            }
+
+            DB::table('leases')->where('id', $lease->id)->update(['billing_starts_on' => $next->toDateString()]);
+        });
 
         DB::statement('ALTER TABLE leases ALTER COLUMN billing_starts_on SET NOT NULL');
-
-        // terminated_on = starts_on - 1 day marks a cancelled (zero-length) lease.
-        DB::statement("ALTER TABLE leases ADD CONSTRAINT leases_terminated_on_within_term CHECK (terminated_on IS NULL OR (terminated_on >= starts_on - 1 AND terminated_on <= ends_on))");
+        DB::statement('ALTER TABLE leases ADD CONSTRAINT leases_terminated_on_within_term CHECK (terminated_on IS NULL OR (terminated_on >= starts_on - 1 AND terminated_on <= ends_on))');
         DB::statement('ALTER TABLE leases ADD CONSTRAINT leases_billing_starts_on_check CHECK (billing_starts_on >= starts_on)');
     }
 
@@ -1601,7 +1703,7 @@ In `app/Modules/Tenancy/Enums/LeasePeriod.php` add:
             $previous = $start;
         }
 
-        throw new InvalidArgumentException('The lease dates are too far apart to work out its rent periods.');
+        throw new PeriodOutOfRangeException('The lease dates are too far apart to work out its rent periods.');
     }
 
     /**
@@ -1623,7 +1725,35 @@ In `app/Modules/Tenancy/Enums/LeasePeriod.php` add:
     }
 ```
 
-(add `use Carbon\CarbonImmutable;` and `use InvalidArgumentException;` to `LeasePeriod.php`).
+(add `use Carbon\CarbonImmutable;` and `use App\Modules\Tenancy\Exceptions\PeriodOutOfRangeException;` to `LeasePeriod.php`).
+
+Create `app/Modules/Tenancy/Exceptions/PeriodOutOfRangeException.php` and `app/Modules/Tenancy/Exceptions/BillingStartNotAllowedException.php` (both extend `InvalidArgumentException`, so the controller can map each to its own field):
+
+```php
+<?php
+
+namespace App\Modules\Tenancy\Exceptions;
+
+use InvalidArgumentException;
+
+final class PeriodOutOfRangeException extends InvalidArgumentException {}
+```
+
+```php
+<?php
+
+namespace App\Modules\Tenancy\Exceptions;
+
+use InvalidArgumentException;
+
+final class BillingStartNotAllowedException extends InvalidArgumentException
+{
+    public function __construct()
+    {
+        parent::__construct('A lease that has not started yet is billed from its start.');
+    }
+}
+```
 
 Create `app/Modules/Tenancy/Enums/BillingStart.php`:
 
@@ -1632,11 +1762,9 @@ Create `app/Modules/Tenancy/Enums/BillingStart.php`:
 
 namespace App\Modules\Tenancy\Enums;
 
-use Carbon\CarbonImmutable;
-
 /**
  * Where billing starts for a new lease. The date is always computed server-side and is a period boundary.
- * Upcoming leases only allow LeaseStart.
+ * Upcoming leases only allow LeaseStart. Leases that already started must choose explicitly (no default).
  */
 enum BillingStart: string
 {
@@ -1651,14 +1779,6 @@ enum BillingStart: string
             self::CurrentPeriod => 'Bill from the current period (earlier periods are settled)',
             self::NextPeriod => 'Tenant has paid for the current period',
         };
-    }
-
-    /**
-     * Used when the form sends no choice: leases that already started bill from the current period.
-     */
-    public static function defaultFor(CarbonImmutable $startsOn, CarbonImmutable $today): self
-    {
-        return $startsOn->toDateString() > $today->toDateString() ? self::LeaseStart : self::CurrentPeriod;
     }
 
     /**
@@ -1713,6 +1833,25 @@ and add these methods after `tenant()`:
 
         return CarbonImmutable::parse($day);
     }
+
+    /**
+     * A cancelled lease is zero-length: its last day is before its start. It never blocks the unit or bills.
+     */
+    public function isCancelled(): bool
+    {
+        return $this->terminated_on !== null
+            && $this->terminated_on->toDateString() < $this->starts_on->toDateString();
+    }
+
+    /**
+     * Last day of the first rent period (capped at ends_on). Cancelling is allowed up to this day (Task 13).
+     */
+    public function firstPeriodEnd(): CarbonImmutable
+    {
+        $end = $this->starts_on->addMonthsNoOverflow($this->period->months())->subDay();
+
+        return $end->toDateString() > $this->ends_on->toDateString() ? $this->ends_on : $end;
+    }
 ```
 
 Create `app/Modules/Tenancy/Events/LeaseCreated.php`:
@@ -1751,7 +1890,9 @@ Replace `app/Modules/Tenancy/Actions/EndLease.php`:
 
 namespace App\Modules\Tenancy\Actions;
 
+use App\Modules\Portfolio\Models\Unit;
 use App\Modules\Tenancy\Enums\LeaseStatus;
+use App\Modules\Tenancy\Exceptions\LeaseOverlapException;
 use App\Modules\Tenancy\Models\Lease;
 use App\Support\BusinessDate;
 use Carbon\CarbonImmutable;
@@ -1762,32 +1903,59 @@ use LogicException;
 final class EndLease
 {
     /**
-     * Record $lastDay as the tenant's inclusive last day. A last day before today ends the lease now; otherwise it
-     * stays active/upcoming and leases:sync-statuses ends it once today > last day (occupancy follows the status).
-     * Issued invoices are left untouched.
+     * Set, change or (with null) clear the tenant's inclusive last day on an active lease. A first last day before
+     * today ends the lease now; otherwise it stays active and leases:sync-statuses ends it once today > last day
+     * (occupancy follows the status). A changed last day must be today or later. Issued invoices are never touched,
+     * including ones past a last day moved earlier (the landlord voids them). Upcoming leases are cancelled instead.
+     *
+     * @throws LeaseOverlapException when the new last day runs into the unit's next lease
      */
-    public function handle(Lease $lease, CarbonImmutable $lastDay): void
+    public function handle(Lease $lease, ?CarbonImmutable $lastDay): void
     {
-        $day = $lastDay->toDateString();
+        $day = $lastDay?->toDateString();
 
-        if ($day < $lease->starts_on->toDateString() || $day > $lease->ends_on->toDateString()) {
+        if ($day !== null && ($day < $lease->starts_on->toDateString() || $day > $lease->ends_on->toDateString())) {
             throw new InvalidArgumentException('The last day must fall within the lease dates.');
         }
 
         DB::transaction(function () use ($lease, $day): void {
+            // Same lock order as CreateLease (unit, then lease), so lease creation and last-day changes serialize.
+            Unit::query()->whereKey($lease->unit_id)->lockForUpdate()->firstOrFail();
             $locked = Lease::query()->whereKey($lease->id)->lockForUpdate()->firstOrFail();
+            $today = BusinessDate::today()->toDateString();
 
             if ($locked->status === LeaseStatus::Ended) {
                 throw new LogicException('This lease has already ended.');
             }
 
-            if ($locked->terminated_on !== null) {
-                throw new LogicException('This lease already has a last day.');
+            if ($locked->status === LeaseStatus::Upcoming) {
+                throw new LogicException('Cancel an upcoming lease instead of ending it.');
+            }
+
+            if ($day === null && $locked->terminated_on === null) {
+                throw new LogicException('This lease has no last day to undo.');
+            }
+
+            if ($day !== null && $locked->terminated_on !== null && $day < $today) {
+                throw new InvalidArgumentException('A new last day cannot be in the past.');
+            }
+
+            $newLastDay = $day ?? $locked->ends_on->toDateString();
+            $overlaps = Lease::query()
+                ->where('unit_id', $locked->unit_id)
+                ->whereKeyNot($locked->id)
+                ->where('starts_on', '<=', $newLastDay)
+                ->whereRaw('coalesce(terminated_on, ends_on) >= ?', [$locked->starts_on->toDateString()])
+                ->whereRaw('coalesce(terminated_on, ends_on) >= starts_on')
+                ->exists();
+
+            if ($overlaps) {
+                throw new LeaseOverlapException;
             }
 
             $locked->forceFill(['terminated_on' => $day]);
 
-            if ($day < BusinessDate::today()->toDateString()) {
+            if ($day !== null && $day < $today) {
                 $locked->forceFill(['status' => LeaseStatus::Ended, 'ended_at' => now()]);
             }
 
@@ -1820,6 +1988,7 @@ use App\Modules\Tenancy\Enums\BillingStart;
 use App\Modules\Tenancy\Enums\LeasePeriod;
 use App\Modules\Tenancy\Enums\LeaseStatus;
 use App\Modules\Tenancy\Events\LeaseCreated;
+use App\Modules\Tenancy\Exceptions\BillingStartNotAllowedException;
 use App\Modules\Tenancy\Exceptions\LeaseOverlapException;
 use App\Modules\Tenancy\Models\Lease;
 use App\Modules\Tenancy\Models\Tenant;
@@ -1878,7 +2047,7 @@ final class CreateLease
 
             $status = LeaseStatus::forDates($startsOn, $endsOn, $today);
             if ($billingStart !== BillingStart::LeaseStart && $startsOn->toDateString() > $today->toDateString()) {
-                throw new InvalidArgumentException('A lease that has not started yet is billed from its start.');
+                throw new BillingStartNotAllowedException;
             }
 
             $billingStartsOn = match ($billingStart) {
@@ -1913,42 +2082,6 @@ final class CreateLease
 
             return $lease;
         });
-    }
-}
-```
-
-Create `app/Modules/Tenancy/Actions/BackfillBillingStart.php` (called once by migration `000010`; pending Margaret, decision 8):
-
-```php
-<?php
-
-namespace App\Modules\Tenancy\Actions;
-
-use App\Modules\Tenancy\Enums\LeaseStatus;
-use App\Modules\Tenancy\Models\Lease;
-use Carbon\CarbonImmutable;
-
-final class BackfillBillingStart
-{
-    /**
-     * Billing start for leases that existed before billing: active leases bill from the start of the period
-     * containing $today (no back-billing of history kept outside Ibudo); upcoming and ended leases from their
-     * start (ended leases are never billed by the daily job anyway).
-     */
-    public function handle(CarbonImmutable $today): int
-    {
-        $updated = 0;
-
-        Lease::query()->orderBy('id')->each(function (Lease $lease) use ($today, &$updated): void {
-            $start = $lease->status === LeaseStatus::Active && $lease->starts_on->toDateString() <= $today->toDateString()
-                ? $lease->period->currentStart($lease->starts_on, $today)
-                : $lease->starts_on;
-
-            Lease::query()->whereKey($lease->id)->update(['billing_starts_on' => $start->toDateString()]);
-            $updated++;
-        });
-
-        return $updated;
     }
 }
 ```
@@ -1991,6 +2124,7 @@ class EndLeaseRequest extends FormRequest
                 'after_or_equal:'.$lease->starts_on->toDateString(),
                 'before_or_equal:'.$lease->ends_on->toDateString(),
             ],
+            'undo' => ['sometimes', 'boolean'],
         ];
     }
 
@@ -2006,10 +2140,14 @@ class EndLeaseRequest extends FormRequest
     }
 
     /**
-     * The submitted last day, or today clamped into the lease term.
+     * The submitted last day, today clamped into the lease term when none is sent, or null for "Undo end".
      */
-    public function lastDay(): CarbonImmutable
+    public function lastDay(): ?CarbonImmutable
     {
+        if ($this->boolean('undo')) {
+            return null;
+        }
+
         $value = $this->validated('terminated_on');
 
         return is_string($value)
@@ -2030,11 +2168,13 @@ class EndLeaseRequest extends FormRequest
 }
 ```
 
-In `app/Modules/Tenancy/Http/Requests/LeaseRequest.php` add `use App\Modules\Tenancy\Enums\BillingStart;`, `use App\Support\BusinessDate;` and `use Closure;`, and add to `rules()`:
+In `app/Modules/Tenancy/Http/Requests/LeaseRequest.php` add `use App\Modules\Tenancy\Enums\BillingStart;`, `use App\Support\BusinessDate;` and `use Closure;`, add to `rules()`:
 
 ```php
+            // Leases that already started must say whether the current period is billed (no default).
             'billing_start' => [
-                'sometimes', Rule::enum(BillingStart::class),
+                Rule::requiredIf(fn () => is_string($this->input('starts_on')) && $this->input('starts_on') <= BusinessDate::today()->toDateString()),
+                'nullable', Rule::enum(BillingStart::class),
                 function (string $attribute, mixed $value, Closure $fail): void {
                     $startsOn = $this->input('starts_on');
 
@@ -2045,28 +2185,40 @@ In `app/Modules/Tenancy/Http/Requests/LeaseRequest.php` add `use App\Modules\Ten
             ],
 ```
 
-In `app/Modules/Tenancy/Http/Controllers/LeaseController.php`:
-- add `use App\Modules\Tenancy\Http\Requests\EndLeaseRequest;`, `use App\Modules\Tenancy\Enums\BillingStart;`, `use App\Support\BusinessDate;` and `use InvalidArgumentException;`
-- in `create()` add `'billingStarts' => BillingStart::options(),` and `'today' => BusinessDate::today()->toDateString(),` to the Inertia props
-- in `store()` replace the `try { ... } catch (LeaseOverlapException ...)` block so it passes the choice (default from `BillingStart::defaultFor`) and turns period errors into a validation error instead of a 500:
+and add a `messages()` method:
 
 ```php
-        $startsOn = CarbonImmutable::parse($data['starts_on']);
+    /**
+     * @return array<string, string>
+     */
+    public function messages(): array
+    {
+        return ['billing_start.required' => 'Choose which rent periods to bill.'];
+    }
+```
 
+In `app/Modules/Tenancy/Http/Controllers/LeaseController.php`:
+- add `use App\Modules\Tenancy\Http\Requests\EndLeaseRequest;`, `use App\Modules\Tenancy\Enums\BillingStart;`, `use App\Modules\Tenancy\Exceptions\BillingStartNotAllowedException;`, `use App\Modules\Tenancy\Exceptions\PeriodOutOfRangeException;` and `use App\Support\BusinessDate;`
+- in `create()` add `'billingStarts' => BillingStart::options(),` and `'today' => BusinessDate::today()->toDateString(),` to the Inertia props
+- in `store()` replace the `try { ... } catch (LeaseOverlapException ...)` block so it passes the choice (only an upcoming lease may omit it, meaning `lease_start`) and maps the dedicated exceptions to their own fields instead of a 500:
+
+```php
         try {
             $lease = $createLease->handle(
                 $unit,
                 $tenant,
-                $startsOn,
+                CarbonImmutable::parse($data['starts_on']),
                 CarbonImmutable::parse($data['ends_on']),
                 LeasePeriod::from($data['period']),
                 Money::fromDecimal($data['rent'], $landlord->currency),
-                $request->enum('billing_start', BillingStart::class) ?? BillingStart::defaultFor($startsOn, BusinessDate::today()),
+                $request->enum('billing_start', BillingStart::class) ?? BillingStart::LeaseStart,
             );
         } catch (LeaseOverlapException $e) {
             return back()->withErrors(['starts_on' => $e->getMessage()])->withInput();
-        } catch (InvalidArgumentException $e) {
+        } catch (BillingStartNotAllowedException $e) {
             return back()->withErrors(['billing_start' => $e->getMessage()])->withInput();
+        } catch (PeriodOutOfRangeException $e) {
+            return back()->withErrors(['ends_on' => $e->getMessage()])->withInput();
         }
 ```
 
@@ -2090,29 +2242,36 @@ In `app/Modules/Tenancy/Http/Controllers/LeaseController.php`:
     {
         Gate::authorize('update', $lease);
 
-        $before = ['status' => $lease->status->value];
+        $firstLastDay = $lease->terminated_on === null;
+        $before = ['status' => $lease->status->value, 'terminated_on' => $lease->terminated_on?->toDateString()];
 
         try {
             $endLease->handle($lease, $request->lastDay());
+        } catch (LeaseOverlapException $e) {
+            return back()->withErrors(['lease' => $e->getMessage()]);
         } catch (LogicException $e) {
             return back()->withErrors(['lease' => $e->getMessage()]);
         }
 
-        $this->audit->record($this->user($request), 'lease.ended', $lease, $before, [
-            'status' => $lease->status->value,
-            'terminated_on' => $lease->terminated_on?->toDateString(),
-        ]);
+        $after = ['status' => $lease->status->value, 'terminated_on' => $lease->terminated_on?->toDateString()];
 
-        Inertia::flash('toast', ['type' => 'success', 'message' => $lease->status === LeaseStatus::Ended
-            ? 'Lease ended.'
-            : "Last day set. The lease ends after {$lease->terminated_on?->toDateString()}.",
-        ]);
+        if ($firstLastDay) {
+            $this->audit->record($this->user($request), 'lease.ended', $lease, ['status' => $before['status']], $after);
+        } else {
+            $this->audit->record($this->user($request), 'lease.last_day_changed', $lease, $before, $after);
+        }
+
+        Inertia::flash('toast', ['type' => 'success', 'message' => match (true) {
+            $lease->terminated_on === null => 'Last day removed. The lease runs to its end date.',
+            $lease->status === LeaseStatus::Ended => 'Lease ended.',
+            default => "Last day set. The lease ends after {$lease->terminated_on?->toDateString()}.",
+        }]);
 
         return back();
     }
 ```
 
-(`InvalidArgumentException` extends `LogicException`, so an out-of-term date that slipped past validation also lands in `errors.lease`.)
+(`InvalidArgumentException` extends `LogicException`, so an out-of-term or past date lands in `errors.lease`.)
 
 In `app/Modules/Tenancy/Http/Controllers/TenantController.php` add `use App\Support\BusinessDate;` and extend the `show()` lease row map:
 
@@ -2124,15 +2283,21 @@ In `app/Modules/Tenancy/Http/Controllers/TenantController.php` add `use App\Supp
                     'starts_on' => $lease->starts_on->toDateString(),
                     'ends_on' => $lease->ends_on->toDateString(),
                     'terminated_on' => $lease->terminated_on?->toDateString(),
-                    'default_last_day' => $lease->clampToTerm(BusinessDate::today())->toDateString(),
+                    'default_last_day' => ($lease->terminated_on ?? $lease->clampToTerm(BusinessDate::today()))->toDateString(),
+                    'min_last_day' => BusinessDate::today()->toDateString(),
                     'period_label' => $lease->period->label(),
                     'rent' => $lease->rent,
                     'status' => $lease->status->value,
                     'status_label' => $lease->status->label(),
-                    'can_end' => $lease->status !== LeaseStatus::Ended && $lease->terminated_on === null,
+                    'can_end' => $lease->status === LeaseStatus::Active && $lease->terminated_on === null,
+                    'can_change_last_day' => $lease->status === LeaseStatus::Active && $lease->terminated_on !== null,
                     'can_manage' => Gate::allows('update', $lease),
                 ]),
 ```
+
+Use the last day where the app shows when a tenancy ends:
+- `app/Modules/Tenancy/Queries/LandlordOverview.php`, `ending_soon`: replace `->whereBetween('leases.ends_on', [...])` with `->whereRaw('coalesce(leases.terminated_on, leases.ends_on) between ? and ?', [$today->toDateString(), $today->addDays(self::ENDING_SOON_DAYS)->toDateString()])`, replace `->orderBy('leases.ends_on')` with `->orderByRaw('coalesce(leases.terminated_on, leases.ends_on)')`, and map `'ends_on' => $lease->lastDay()->toDateString()`.
+- `app/Modules/Tenancy/Http/Controllers/MyHomesController.php`: map `'ends_on' => $lease->lastDay()->toDateString()`.
 
 - [ ] **Step 7: Run backend tests**
 
@@ -2152,11 +2317,13 @@ export type LeaseRow = {
     ends_on: string;
     terminated_on: string | null;
     default_last_day: string;
+    min_last_day: string;
     period_label: string;
     rent: Money;
     status: 'upcoming' | 'active' | 'ended';
     status_label: string;
     can_end: boolean;
+    can_change_last_day: boolean;
     can_manage: boolean;
 };
 ```
@@ -2286,7 +2453,7 @@ In `resources/js/pages/tenants/show.tsx`:
                                                         triggerSize="sm"
                                                         variant="outline"
                                                         title="End this lease?"
-                                                        description={`Ends ${tenant.name}'s lease on ${lease.unit_label} (${lease.property_name}). Rent periods starting on or after the last day are not billed. Invoices already issued stay; void them on the lease page if needed.`}
+                                                        description={`Ends ${tenant.name}'s lease on ${lease.unit_label} (${lease.property_name}). No new invoices for periods starting after the last day. Invoices already issued stay; void them on the lease page if needed.`}
                                                         confirmLabel="End lease"
                                                         testId={`end-lease-${lease.id}`}
                                                     >
@@ -2316,6 +2483,72 @@ In `resources/js/pages/tenants/show.tsx`:
                                                     </ConfirmAction>
 ```
 
+- right after that `{lease.can_end && lease.can_manage && (...)}` block (same table cell), add the change and undo actions for an active lease that already has a last day (upcoming leases show neither; they are cancelled from the lease page, Task 13):
+
+```tsx
+                                            {lease.can_change_last_day &&
+                                                lease.can_manage && (
+                                                    <div className="flex justify-end gap-2">
+                                                        <ConfirmAction
+                                                            form={end.form(
+                                                                lease.id,
+                                                            )}
+                                                            triggerLabel="Change last day"
+                                                            triggerSize="sm"
+                                                            variant="outline"
+                                                            confirmVariant="default"
+                                                            title="Change the last day?"
+                                                            description="No new invoices for periods starting after the last day. Invoices already issued stay; void them on the lease page if needed."
+                                                            confirmLabel="Save last day"
+                                                            testId={`change-last-day-${lease.id}`}
+                                                        >
+                                                            <div className="grid gap-2 py-2">
+                                                                <Label
+                                                                    htmlFor={`new_terminated_on-${lease.id}`}
+                                                                >
+                                                                    Tenant's
+                                                                    last day
+                                                                </Label>
+                                                                <Input
+                                                                    id={`new_terminated_on-${lease.id}`}
+                                                                    name="terminated_on"
+                                                                    type="date"
+                                                                    required
+                                                                    defaultValue={
+                                                                        lease.default_last_day
+                                                                    }
+                                                                    min={
+                                                                        lease.min_last_day
+                                                                    }
+                                                                    max={
+                                                                        lease.ends_on
+                                                                    }
+                                                                />
+                                                            </div>
+                                                        </ConfirmAction>
+                                                        <ConfirmAction
+                                                            form={end.form(
+                                                                lease.id,
+                                                            )}
+                                                            triggerLabel="Undo end"
+                                                            triggerSize="sm"
+                                                            variant="outline"
+                                                            confirmVariant="default"
+                                                            title="Undo the end of this lease?"
+                                                            description={`The lease runs to ${lease.ends_on} again and periods up to then are billed as usual.`}
+                                                            confirmLabel="Undo end"
+                                                            testId={`undo-end-${lease.id}`}
+                                                        >
+                                                            <input
+                                                                type="hidden"
+                                                                name="undo"
+                                                                value="1"
+                                                            />
+                                                        </ConfirmAction>
+                                                    </div>
+                                                )}
+```
+
 In `resources/js/pages/leases/create.tsx`:
 - add `import { useState } from 'react';`, add `billingStarts: Option[];` and `today: string;` to `Props`, and destructure both
 - at the top of the component add `const [startsOn, setStartsOn] = useState('');` and `const started = startsOn !== '' && startsOn <= today;`
@@ -2337,17 +2570,15 @@ In `resources/js/pages/leases/create.tsx`:
                                                 type="radio"
                                                 name="billing_start"
                                                 value={option.value}
-                                                defaultChecked={
-                                                    option.value ===
-                                                    'current_period'
-                                                }
+                                                required
                                             />
                                             {option.label}
                                         </label>
                                     ))}
                                     <p className="text-sm text-muted-foreground">
                                         This lease has already started. Choose
-                                        which rent periods Ibudo should bill.
+                                        whether its current period is billed;
+                                        rent is due at the start of each period.
                                     </p>
                                 </fieldset>
                             )}
@@ -2706,7 +2937,8 @@ class GenerateInvoicesTest extends TestCase
 
         $this->actingAs($landlord->owner)->post(route('leases.store'), $payload($unitA, ['billing_start' => 'lease_start']))->assertSessionHasNoErrors();
         $this->actingAs($landlord->owner)->post(route('leases.store'), $payload($unitB, ['billing_start' => 'next_period']))->assertSessionHasNoErrors();
-        $this->actingAs($landlord->owner)->post(route('leases.store'), $payload($unitC))->assertSessionHasNoErrors();
+        $this->actingAs($landlord->owner)->post(route('leases.store'), $payload($unitC, ['billing_start' => 'current_period']))->assertSessionHasNoErrors();
+        $this->actingAs($landlord->owner)->post(route('leases.store'), $payload($unitC))->assertSessionHasErrors('billing_start');
 
         $leaseA = Lease::where('unit_id', $unitA->id)->firstOrFail();
         $leaseB = Lease::where('unit_id', $unitB->id)->firstOrFail();
@@ -2715,7 +2947,7 @@ class GenerateInvoicesTest extends TestCase
             ['2027-02-01'],
             Invoice::where('lease_id', $leaseB->id)->orderBy('period_start')->get()->map(fn (Invoice $i) => $i->period_start?->toDateString())->all(),
         );
-        // No choice sent for a lease that already started: billed from the current period.
+        // current_period: the period containing today is billed (due on its start, already past).
         $leaseC = Lease::where('unit_id', $unitC->id)->firstOrFail();
         $this->assertSame(
             ['2027-01-01', '2027-02-01'],
@@ -3659,7 +3891,7 @@ git commit -m "feat(billing): period schedule, invoice issue with ledger posting
 ### Task 5: Payments core (offline payments, allocation, reversal)
 
 **Files:**
-- Create: `database/migrations/2026_12_08_000013_create_payments_tables.php`, `app/Modules/Payments/PaymentsServiceProvider.php`, `app/Modules/Payments/Enums/{PaymentMethod,PaymentStatus}.php`, `app/Modules/Payments/Models/{Payment,PaymentAllocation}.php`, `app/Modules/Payments/Allocation/AllocateLeasePayments.php`, `app/Modules/Payments/Actions/{RecordOfflinePayment,ReversePayment}.php`, `app/Modules/Payments/Exceptions/PaymentNotReversibleException.php`, `app/Modules/Payments/Listeners/AllocateAfterInvoicesIssued.php`, `app/Modules/Payments/Queries/LeaseAccountSummary.php`, `tests/Feature/Payments/AllocationTest.php`
+- Create: `database/migrations/2026_12_08_000013_create_payments_tables.php`, `app/Modules/Payments/PaymentsServiceProvider.php`, `app/Modules/Payments/Enums/{PaymentMethod,PaymentStatus}.php`, `app/Modules/Payments/Models/{Payment,PaymentAllocation}.php`, `app/Modules/Payments/Allocation/AllocateLeasePayments.php`, `app/Modules/Payments/Actions/{RecordOfflinePayment,ReversePayment}.php`, `app/Modules/Payments/Exceptions/PaymentNotReversibleException.php`, `app/Modules/Payments/Listeners/AllocateAfterInvoicesIssued.php`, `app/Modules/Payments/Queries/LeaseAccountSummary.php`, `app/Support/IdempotencyKeyConflict.php`, `tests/Feature/Payments/AllocationTest.php`
 - Modify: `bootstrap/providers.php`, `tests/Concerns/AssertsLedgerInvariants.php`
 - Test: `tests/Feature/Payments/AllocationTest.php`
 
@@ -3670,7 +3902,7 @@ git commit -m "feat(billing): period schedule, invoice issue with ledger posting
   - `Payment` (`landlord_id`, `lease_id`, `tenant_id`, `method`, `amount: Money`, `status`, `paid_on`, `note`, `proof_path`, `recorded_by_user_id`, `reversed_at`, `reversed_by_user_id`, `reversal_reason`, `lease()`, `tenant()`, `recordedBy()`, `allocations()`, `scopeVisibleTo(Builder, AccessScope)`)
   - `PaymentAllocation` (`payment_id`, `invoice_line_id`, `amount` int)
   - `AllocateLeasePayments::handle(int $leaseId): void` (idempotent, locks the lease)
-  - `RecordOfflinePayment::PROOF_DISK = 'local'`; `RecordOfflinePayment::handle(Lease, Money $amount, CarbonImmutable $paidOn, ?string $note, ?UploadedFile $proof, User $recordedBy, ?string $idempotencyKey = null): Payment` (a repeated `(landlord_id, idempotency_key)` returns the existing payment, `wasRecentlyCreated === false`, with no second write; the new proof file is deleted)
+  - `RecordOfflinePayment::PROOF_DISK = 'local'`; `RecordOfflinePayment::handle(Lease, Money $amount, CarbonImmutable $paidOn, ?string $note, ?UploadedFile $proof, User $recordedBy, ?string $idempotencyKey = null): Payment` (a repeated `(landlord_id, idempotency_key)` returns the existing payment, `wasRecentlyCreated === false`, with no second write; the new proof file is deleted; a key already used on another lease, or the cross-lease unique-index race, throws `App\Support\IdempotencyKeyConflict`; a cancelled lease throws `LogicException`)
   - `ReversePayment::handle(Payment, string $reason, User $by): Payment` (throws `PaymentNotReversibleException`)
   - `LeaseAccountSummary::for(Lease): array{balance: Money, outstanding: Money, credit: Money}`
   - Test trait gains `assertLeaseLedgerMatchesInvoices(Lease)`.
@@ -3800,6 +4032,7 @@ use Tests\Concerns\AssertsLedgerInvariants;
 use Tests\Concerns\CreatesLandlords;
 use Tests\TestCase;
 use App\Modules\Ledger\Exceptions\UnbalancedJournalException;
+use App\Support\IdempotencyKeyConflict;
 
 class AllocationTest extends TestCase
 {
@@ -4030,6 +4263,13 @@ class AllocationTest extends TestCase
         $this->assertSame(1, Journal::query()->where('reference_type', $first->getMorphClass())->count());
         $this->assertCount(1, Storage::disk('local')->allFiles());
         $this->assertLeaseLedgerMatchesInvoices($lease);
+
+        // The same key on another lease of the landlord is a conflict, not a replay.
+        $other = Lease::factory()
+            ->for(Unit::factory()->for(Property::factory()->for($lease->tenant->landlord)))
+            ->create(['period' => LeasePeriod::Monthly, 'rent' => Money::of(10_000_000, 'NGN')]);
+        $this->expectException(IdempotencyKeyConflict::class);
+        app(RecordOfflinePayment::class)->handle($other, Money::of(1000, 'NGN'), CarbonImmutable::parse('2027-01-15'), null, null, $owner, $key);
     }
 }
 ```
@@ -4440,10 +4680,13 @@ use App\Modules\Payments\Models\Payment;
 use App\Modules\Tenancy\Models\Lease;
 use App\Support\Money;
 use Carbon\CarbonImmutable;
+use App\Support\IdempotencyKeyConflict;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use InvalidArgumentException;
+use LogicException;
 use RuntimeException;
 use Throwable;
 
@@ -4489,6 +4732,11 @@ final class RecordOfflinePayment
             $payment = DB::transaction(function () use ($lease, $amount, $paidOn, $note, $path, $recordedBy, $idempotencyKey): Payment {
                 $locked = Lease::query()->whereKey($lease->id)->lockForUpdate()->firstOrFail();
 
+                // Re-checked under the lock: a cancel may have committed after the policy check.
+                if ($locked->isCancelled()) {
+                    throw new LogicException('This lease was cancelled.');
+                }
+
                 // The lease lock serializes a double submit, so the second request sees the first one's row.
                 if ($idempotencyKey !== null) {
                     $existing = Payment::query()
@@ -4497,6 +4745,10 @@ final class RecordOfflinePayment
                         ->first();
 
                     if ($existing !== null) {
+                        if ($existing->lease_id !== $locked->id) {
+                            throw new IdempotencyKeyConflict;
+                        }
+
                         return $existing;
                     }
                 }
@@ -4530,6 +4782,11 @@ final class RecordOfflinePayment
                 Storage::disk(self::PROOF_DISK)->delete($path);
             }
 
+            // Same key posted to two leases at once: the lease locks do not serialize them, the unique index does.
+            if ($e instanceof UniqueConstraintViolationException && $idempotencyKey !== null) {
+                throw new IdempotencyKeyConflict;
+            }
+
             throw $e;
         }
 
@@ -4538,6 +4795,27 @@ final class RecordOfflinePayment
         }
 
         return $payment;
+    }
+}
+```
+
+`app/Support/IdempotencyKeyConflict.php` (shared by Payments and Billing, so it lives outside the modules):
+
+```php
+<?php
+
+namespace App\Support;
+
+use RuntimeException;
+
+/**
+ * An idempotency key was already used for a different record (stale form or crafted request).
+ */
+final class IdempotencyKeyConflict extends RuntimeException
+{
+    public function __construct()
+    {
+        parent::__construct('This form was already used for another lease. Reload the page and try again.');
     }
 }
 ```
@@ -4730,7 +5008,7 @@ Expected: PASS.
 php artisan test --env=testing
 vendor/bin/pint --dirty
 vendor/bin/phpstan analyse --memory-limit=1G
-git add app/Modules/Payments bootstrap/providers.php database/migrations/2026_12_08_000013_create_payments_tables.php tests/Concerns/AssertsLedgerInvariants.php tests/Feature/Payments
+git add app/Modules/Payments app/Support/IdempotencyKeyConflict.php bootstrap/providers.php database/migrations/2026_12_08_000013_create_payments_tables.php tests/Concerns/AssertsLedgerInvariants.php tests/Feature/Payments
 git commit -m "feat(payments): offline payments with oldest-first allocation, credit and reversal"
 ```
 
@@ -4743,9 +5021,9 @@ git commit -m "feat(payments): offline payments with oldest-first allocation, cr
 - Test: `tests/Feature/Billing/OneOffAndVoidTest.php`
 
 **Interfaces:**
-- Consumes: `IssueInvoice`, `InvoiceLineData`, `InvoicesIssued`, `LeaseAccounts`, `PostJournal`, `JournalLine`, `GenerateInvoices` (test), `RecordOfflinePayment` (test).
+- Consumes: `IssueInvoice`, `InvoiceLineData`, `InvoicesIssued`, `LeaseAccounts`, `PostJournal`, `JournalLine`, `GenerateInvoices` (test), `RecordOfflinePayment` (test), `App\Support\IdempotencyKeyConflict` (Task 5), `Lease::isCancelled()` (Task 3).
 - Produces:
-  - `CreateOneOffCharge::handle(Lease, string $name, Money $amount, CarbonImmutable $dueOn, ?string $idempotencyKey = null): Invoice` (kind `one_off`, one `one_off` line, posted, then `InvoicesIssued` so credit applies; a repeated `(landlord_id, idempotency_key)` returns the existing invoice, `wasRecentlyCreated === false`, with no second write)
+  - `CreateOneOffCharge::handle(Lease, string $name, Money $amount, CarbonImmutable $dueOn, ?string $idempotencyKey = null): Invoice` (kind `one_off`, one `one_off` line, posted, then `InvoicesIssued` so credit applies; a repeated `(landlord_id, idempotency_key)` returns the existing invoice, `wasRecentlyCreated === false`, with no second write; a key already used on another lease throws `App\Support\IdempotencyKeyConflict`; a cancelled lease throws `LogicException`)
   - `VoidInvoice::handle(Invoice, User $by): Invoice` (Dr payable / Cr receivable for the total, status `void`, `voided_at`, `voided_by_user_id`)
   - `InvoiceNotVoidableException` with user-facing messages `This invoice is already void.` / `Only invoices with no payments applied can be voided. Reverse the payments first.`
 
@@ -4920,8 +5198,11 @@ use App\Modules\Billing\Events\InvoicesIssued;
 use App\Modules\Billing\Models\Invoice;
 use App\Modules\Tenancy\Models\Lease;
 use App\Support\Money;
+use App\Support\IdempotencyKeyConflict;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
+use LogicException;
 
 final class CreateOneOffCharge
 {
@@ -4929,8 +5210,27 @@ final class CreateOneOffCharge
 
     public function handle(Lease $lease, string $name, Money $amount, CarbonImmutable $dueOn, ?string $idempotencyKey = null): Invoice
     {
+        try {
+            return $this->issueOnce($lease, $name, $amount, $dueOn, $idempotencyKey);
+        } catch (UniqueConstraintViolationException $e) {
+            // Same key posted to two leases at once: the lease locks do not serialize them, the unique index does.
+            if ($idempotencyKey !== null) {
+                throw new IdempotencyKeyConflict;
+            }
+
+            throw $e;
+        }
+    }
+
+    private function issueOnce(Lease $lease, string $name, Money $amount, CarbonImmutable $dueOn, ?string $idempotencyKey): Invoice
+    {
         return DB::transaction(function () use ($lease, $name, $amount, $dueOn, $idempotencyKey): Invoice {
             $lease = Lease::query()->whereKey($lease->id)->lockForUpdate()->firstOrFail();
+
+            // Re-checked under the lock: a cancel may have committed after the policy check.
+            if ($lease->isCancelled()) {
+                throw new LogicException('This lease was cancelled.');
+            }
 
             // The lease lock serializes a double submit, so the second request sees the first one's row.
             if ($idempotencyKey !== null) {
@@ -4940,6 +5240,10 @@ final class CreateOneOffCharge
                     ->first();
 
                 if ($existing !== null) {
+                    if ($existing->lease_id !== $lease->id) {
+                        throw new IdempotencyKeyConflict;
+                    }
+
                     return $existing;
                 }
             }
@@ -5045,7 +5349,7 @@ git commit -m "feat(billing): one-off charges and voiding unpaid invoices"
   - `LandlordPermission::assignable()` = `[PropertiesManage, TenantsView, TenantsCreate, TenantsEdit, LeasesManage, ChargesManage, PaymentsView, PaymentsRecordOffline]`; `LandlordPermission::needsTenantsView(): bool`
   - Manager form error message `Tenant, lease, charge and payment actions need "View tenants".`
   - `LeasePolicy::view(User, Lease): bool` (tenants.view + scope)
-  - `ChargeTemplatePolicy::create(User, Lease)`, `update(User, ChargeTemplate)`, `delete(User, ChargeTemplate)`
+  - `ChargeTemplatePolicy::create(User, Lease)`, `update(User, ChargeTemplate)`, `delete(User, ChargeTemplate)`; every `create` (dues, one-off, payment) is false for a cancelled lease (`Lease::isCancelled()`, Task 3)
   - `InvoicePolicy::create(User, Lease)` (one-off), `InvoicePolicy::voidInvoice(User, Invoice)`
   - `PaymentPolicy::viewAny(User)`, `view(User, Payment)`, `create(User, Lease)`, `reverse(User, Payment)`
   - Gate usage: `Gate::allows('create', [ChargeTemplate::class, $lease])`, `Gate::allows('create', [Invoice::class, $lease])`, `Gate::allows('voidInvoice', $invoice)`, `Gate::allows('create', [Payment::class, $lease])`, `Gate::allows('reverse', $payment)`, `Gate::allows('viewAny', Payment::class)`, `Gate::allows('view', $lease)`
@@ -5419,7 +5723,7 @@ class ChargeTemplatePolicy
 
     public function create(User $user, Lease $lease): bool
     {
-        return $this->charges->allowed($user, $lease);
+        return ! $lease->isCancelled() && $this->charges->allowed($user, $lease);
     }
 
     public function update(User $user, ChargeTemplate $template): bool
@@ -5454,7 +5758,7 @@ class InvoicePolicy
      */
     public function create(User $user, Lease $lease): bool
     {
-        return $this->charges->allowed($user, $lease);
+        return ! $lease->isCancelled() && $this->charges->allowed($user, $lease);
     }
 
     public function voidInvoice(User $user, Invoice $invoice): bool
@@ -5498,9 +5802,12 @@ class PaymentPolicy
         return $this->onLease($user, $payment->lease, LandlordPermission::PaymentsView);
     }
 
+    /**
+     * A cancelled (zero-length) lease takes no payments.
+     */
     public function create(User $user, Lease $lease): bool
     {
-        return $this->onLease($user, $lease, LandlordPermission::PaymentsRecordOffline);
+        return ! $lease->isCancelled() && $this->onLease($user, $lease, LandlordPermission::PaymentsRecordOffline);
     }
 
     public function reverse(User $user, Payment $payment): bool
@@ -5618,7 +5925,7 @@ git commit -m "feat(access): charges and payments permissions with scope-aware p
   - `POST leases/{lease}/charge-templates` `charge-templates.store` (`name`, `amount`)
   - `PUT charge-templates/{chargeTemplate}` `charge-templates.update` (`name`, `amount`, `active` 0/1)
   - `DELETE charge-templates/{chargeTemplate}` `charge-templates.destroy`
-  - `POST leases/{lease}/invoices` `invoices.store` (`name`, `amount`, optional `due_on`, default today, required `idempotency_key` UUID; a repeated key redirects back with toast `Charge already added.` and writes nothing)
+  - `POST leases/{lease}/invoices` `invoices.store` (`name`, `amount`, optional `due_on`, default today, required `idempotency_key` UUID; a repeated key redirects back with toast `Charge already added.` and writes nothing; a key used on another lease is an `idempotency_key` error via `App\Support\IdempotencyKeyConflict`)
   - `POST invoices/{invoice}/void` `invoices.mark-void` (errors under key `invoice`)
 
 - [ ] **Step 1: Write the failing tests**
@@ -5798,6 +6105,10 @@ class InvoiceHttpTest extends TestCase
 
         $this->assertSame(1, Invoice::query()->where('kind', InvoiceKind::OneOff->value)->count());
         $this->assertSame(1, AuditLog::query()->where('action', 'invoice.one_off_created')->count());
+
+        $other = Lease::factory()->for(Unit::factory()->for(Property::factory()->for($lease->tenant->landlord)))->create();
+        $this->actingAs($owner)->post(route('invoices.store', $other), $payload)
+            ->assertSessionHasErrors(['idempotency_key' => 'This form was already used for another lease. Reload the page and try again.']);
     }
 
     public function test_owner_voids_an_unpaid_invoice_but_not_a_paid_one(): void
@@ -6078,6 +6389,7 @@ use App\Modules\Billing\Http\Requests\OneOffChargeRequest;
 use App\Modules\Billing\Models\Invoice;
 use App\Modules\Tenancy\Models\Lease;
 use App\Support\BusinessDate;
+use App\Support\IdempotencyKeyConflict;
 use App\Support\Money;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\RedirectResponse;
@@ -6095,13 +6407,17 @@ class InvoiceController extends Controller
 
         $dueOn = $request->validated('due_on');
 
-        $invoice = $createCharge->handle(
-            $lease,
-            (string) $request->validated('name'),
-            Money::fromDecimal((string) $request->validated('amount'), $lease->rent->currency),
-            is_string($dueOn) ? CarbonImmutable::parse($dueOn) : BusinessDate::today(),
-            (string) $request->validated('idempotency_key'),
-        );
+        try {
+            $invoice = $createCharge->handle(
+                $lease,
+                (string) $request->validated('name'),
+                Money::fromDecimal((string) $request->validated('amount'), $lease->rent->currency),
+                is_string($dueOn) ? CarbonImmutable::parse($dueOn) : BusinessDate::today(),
+                (string) $request->validated('idempotency_key'),
+            );
+        } catch (IdempotencyKeyConflict $e) {
+            return back()->withErrors(['idempotency_key' => $e->getMessage()]);
+        }
 
         if (! $invoice->wasRecentlyCreated) {
             Inertia::flash('toast', ['type' => 'success', 'message' => 'Charge already added.']);
@@ -6207,7 +6523,7 @@ git commit -m "feat(billing): HTTP endpoints for dues, one-off charges and voidi
 **Interfaces:**
 - Consumes: `PaymentPolicy`, `RecordOfflinePayment` (+ `PROOF_DISK`), `ReversePayment`, `PaymentNotReversibleException`, `MoneyAmount`, `AuditLogger`, `BusinessDate`.
 - Produces routes (landlord stack):
-  - `POST leases/{lease}/payments` `payments.store` (`amount`, `paid_on` <= today, optional `note` <= 500, optional `proof` jpg/jpeg/png/pdf <= 5 MB, required `idempotency_key` UUID; a repeated key redirects back with toast `Payment already recorded.` and writes nothing), `throttle:30,1`
+  - `POST leases/{lease}/payments` `payments.store` (`amount`, `paid_on` <= today, optional `note` <= 500, optional `proof` jpg/jpeg/png/pdf <= 5 MB, required `idempotency_key` UUID; a repeated key redirects back with toast `Payment already recorded.` and writes nothing; a key used on another lease is an `idempotency_key` error via `App\Support\IdempotencyKeyConflict`), `throttle:30,1`
   - `POST payments/{payment}/reverse` `payments.reverse` (`reason` required <= 500; errors under `reason` or `payment`)
   - `GET payments/{payment}/proof` `payments.proof` (download; policy `view`; 404 when no file)
 
@@ -6339,6 +6655,11 @@ class PaymentHttpTest extends TestCase
 
         $this->assertSame(1, Payment::count());
         $this->assertSame(1, AuditLog::query()->where('action', 'payment.recorded')->count());
+
+        $other = $this->lease(Property::factory()->for($lease->tenant->landlord)->create());
+        $this->actingAs($owner)->post(route('payments.store', $other), $payload)
+            ->assertSessionHasErrors(['idempotency_key' => 'This form was already used for another lease. Reload the page and try again.']);
+        $this->assertSame(1, Payment::count());
     }
 
     public function test_proof_download_is_authorized(): void
@@ -6528,6 +6849,7 @@ use App\Modules\Payments\Http\Requests\RecordPaymentRequest;
 use App\Modules\Payments\Http\Requests\ReversePaymentRequest;
 use App\Modules\Payments\Models\Payment;
 use App\Modules\Tenancy\Models\Lease;
+use App\Support\IdempotencyKeyConflict;
 use App\Support\Money;
 use Carbon\CarbonImmutable;
 use Illuminate\Filesystem\FilesystemAdapter;
@@ -6549,15 +6871,19 @@ class PaymentController extends Controller
     {
         Gate::authorize('create', [Payment::class, $lease]);
 
-        $payment = $recordPayment->handle(
-            $lease,
-            Money::fromDecimal((string) $request->validated('amount'), $lease->rent->currency),
-            CarbonImmutable::parse((string) $request->validated('paid_on')),
-            $request->note(),
-            $request->proof(),
-            $this->user($request),
-            (string) $request->validated('idempotency_key'),
-        );
+        try {
+            $payment = $recordPayment->handle(
+                $lease,
+                Money::fromDecimal((string) $request->validated('amount'), $lease->rent->currency),
+                CarbonImmutable::parse((string) $request->validated('paid_on')),
+                $request->note(),
+                $request->proof(),
+                $this->user($request),
+                (string) $request->validated('idempotency_key'),
+            );
+        } catch (IdempotencyKeyConflict $e) {
+            return back()->withErrors(['idempotency_key' => $e->getMessage()]);
+        }
 
         if (! $payment->wasRecentlyCreated) {
             Inertia::flash('toast', ['type' => 'success', 'message' => 'Payment already recorded.']);
@@ -6959,6 +7285,7 @@ class LeaseAccountController extends Controller
                 'starts_on' => $lease->starts_on->toDateString(),
                 'ends_on' => $lease->ends_on->toDateString(),
                 'terminated_on' => $lease->terminated_on?->toDateString(),
+                'cancelled' => $lease->isCancelled(),
                 'billing_starts_on' => $lease->billing_starts_on->toDateString(),
                 'period_label' => $lease->period->label(),
                 'rent' => $lease->rent,
@@ -7159,6 +7486,7 @@ export type LeaseDetail = {
     starts_on: string;
     ends_on: string;
     terminated_on: string | null;
+    cancelled: boolean;
     billing_starts_on: string;
     period_label: string;
     rent: Money;
@@ -7973,10 +8301,16 @@ export default function LeasesShow({
                                 {lease.tenant.name}
                             </Link>
                         </div>
-                        {lease.terminated_on && (
+                        {lease.cancelled ? (
                             <p className="text-sm text-muted-foreground">
-                                Ended early. Last day {lease.terminated_on}.
+                                Cancelled.
                             </p>
+                        ) : (
+                            lease.terminated_on && (
+                                <p className="text-sm text-muted-foreground">
+                                    Last day {lease.terminated_on}.
+                                </p>
+                            )
                         )}
                         {lease.billing_starts_on !== lease.starts_on && (
                             <p className="text-sm text-muted-foreground">
@@ -9193,20 +9527,20 @@ git commit -m "feat(tenant): read-only lease page with balance, invoices and pay
 
 ### Task 13: Cancel a mistaken lease
 
-Pending Margaret, decision 7. Lives in `Payments` because it checks payments and voids invoices (Tenancy may not import either).
+Pending Margaret, decision 7. Lives in `Payments` because it checks payments and voids invoices (Tenancy may not import either). Cancelling voids invoices, so it needs both lease and charge powers.
 
 **Files:**
 - Create: `app/Modules/Payments/Actions/CancelLease.php`, `app/Modules/Payments/Exceptions/LeaseNotCancellableException.php`, `app/Modules/Payments/Http/Controllers/LeaseCancellationController.php`, `tests/Feature/Payments/CancelLeaseTest.php`
-- Modify: `app/Modules/Tenancy/Models/Lease.php`, `app/Modules/Payments/routes.php`, `app/Modules/Payments/Http/Controllers/LeaseAccountController.php`, `resources/js/pages/leases/show.tsx`, `tests/Feature/RouteInventoryTest.php`
+- Modify: `app/Modules/Tenancy/Policies/LeasePolicy.php`, `app/Modules/Payments/routes.php`, `app/Modules/Payments/Http/Controllers/LeaseAccountController.php`, `resources/js/pages/leases/show.tsx`, `tests/Feature/RouteInventoryTest.php`
 - Test: `tests/Feature/Payments/CancelLeaseTest.php`, `tests/Feature/RouteInventoryTest.php`
 
 **Interfaces:**
-- Consumes: `LeasePolicy::update` (owner, or manager with `tenants.view` + `leases.manage` in scope), `VoidInvoice::handle(Invoice, User): Invoice`, `Payment`, `PaymentStatus`, `Invoice`, `InvoiceStatus`, `AuditLogger`, overlap rule from Task 3 (zero-length leases never block), `LeaseSchedule` (no periods when last day < start), `ConfirmAction`.
+- Consumes: `Lease::isCancelled()`, `Lease::firstPeriodEnd()` (Task 3), `VoidInvoice::handle(Invoice, User): Invoice`, `Payment`, `PaymentStatus`, `Invoice`, `InvoiceStatus`, `AuditLogger`, `LandlordAccess::forUser()`, overlap rule from Task 3 (zero-length leases never block), `LeaseSchedule` (no periods when last day < start), cancelled-lease guards on payment/charge `create` (Task 7), `ConfirmAction`.
 - Produces:
-  - `Lease::isCancelled(): bool` (`terminated_on` before `starts_on`)
-  - `CancelLease::handle(Lease, User $by): list<int>` (voided invoice ids; throws `LeaseNotCancellableException` with `This lease is already cancelled.` or `Reverse this lease's payments before cancelling it.`)
-  - `POST leases/{lease}/cancel` `leases.cancel` (landlord stack): redirects to `tenants.show`, errors under `lease`, audit `lease.cancelled`
-  - lease page prop `can.cancel: bool`
+  - `LeasePolicy::cancel(User, Lease): bool`: owner, or manager with `tenants.view` + `leases.manage` + `charges.manage` on the lease's property
+  - `CancelLease::handle(Lease, User $by): list<int>` (voided invoice ids). Refuses with `LeaseNotCancellableException`: `This lease is already cancelled.`, `Only a lease that has not started or is still in its first rent period can be cancelled.` (today > `firstPeriodEnd()`), `Reverse this lease's payments before cancelling it.`
+  - `POST leases/{lease}/cancel` `leases.cancel` (landlord stack): redirects to `tenants.show`, errors under `lease`, audit `lease.cancelled` (`AuditLogger`, owners and managers)
+  - lease page prop `can.cancel: bool` (policy + window + no succeeded payments + not cancelled)
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -9227,6 +9561,7 @@ use App\Modules\Portfolio\Enums\ManagerScope;
 use App\Modules\Portfolio\Models\Landlord;
 use App\Modules\Portfolio\Models\Property;
 use App\Modules\Portfolio\Models\Unit;
+use App\Modules\Tenancy\Enums\LeasePeriod;
 use App\Modules\Tenancy\Enums\LeaseStatus;
 use App\Modules\Tenancy\Models\Lease;
 use App\Modules\Tenancy\Models\Tenant;
@@ -9234,6 +9569,7 @@ use App\Support\Money;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Str;
 use Inertia\Testing\AssertableInertia;
 use Tests\Concerns\AssertsLedgerInvariants;
 use Tests\Concerns\CreatesLandlords;
@@ -9291,6 +9627,14 @@ class CancelLeaseTest extends TestCase
         $log = AuditLog::query()->where('action', 'lease.cancelled')->firstOrFail();
         $this->assertSame([$invoice->id], $log->after['voided_invoice_ids'] ?? null);
 
+        // A cancelled lease takes no payments or charges.
+        $this->actingAs($this->landlord->owner)->post(route('payments.store', $lease), [
+            'amount' => '1,000', 'paid_on' => '2027-01-15', 'idempotency_key' => (string) Str::uuid(),
+        ])->assertForbidden();
+        $this->actingAs($this->landlord->owner)->post(route('invoices.store', $lease), [
+            'name' => 'Fee', 'amount' => '1,000', 'idempotency_key' => (string) Str::uuid(),
+        ])->assertForbidden();
+
         $replacement = $this->createLease('1,000,000');
         $this->assertNotSame($lease->id, $replacement->id);
         $this->assertSame(LeaseStatus::Upcoming, $replacement->status);
@@ -9321,16 +9665,39 @@ class CancelLeaseTest extends TestCase
         $this->assertLeaseLedgerMatchesInvoices($lease);
     }
 
-    public function test_managers_need_leases_manage(): void
+    public function test_only_upcoming_leases_or_leases_in_their_first_period_can_be_cancelled(): void
+    {
+        $inFirstPeriod = Lease::factory()->for(Unit::factory()->for(Property::factory()->for($this->landlord)))->create([
+            'starts_on' => '2027-01-01', 'ends_on' => '2027-12-31', 'period' => LeasePeriod::Monthly,
+        ]);
+        $pastFirstPeriod = Lease::factory()->for(Unit::factory()->for(Property::factory()->for($this->landlord)))->create([
+            'starts_on' => '2026-11-01', 'ends_on' => '2027-10-31', 'period' => LeasePeriod::Monthly,
+        ]);
+        $owner = $this->landlord->owner;
+
+        $this->actingAs($owner)->get(route('leases.show', $pastFirstPeriod))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('can.cancel', false));
+        $this->actingAs($owner)->post(route('leases.cancel', $pastFirstPeriod))
+            ->assertSessionHasErrors(['lease' => 'Only a lease that has not started or is still in its first rent period can be cancelled.']);
+        $this->assertFalse($pastFirstPeriod->fresh()?->isCancelled());
+
+        $this->actingAs($owner)->post(route('leases.cancel', $inFirstPeriod))->assertSessionHasNoErrors();
+        $this->assertTrue($inFirstPeriod->fresh()?->isCancelled());
+    }
+
+    public function test_managers_need_leases_manage_and_charges_manage(): void
     {
         $lease = $this->createLease();
-        $charges = $this->createManager($this->landlord, ManagerScope::All, [LandlordPermission::TenantsView, LandlordPermission::ChargesManage])->manager;
-        $leases = $this->createManager($this->landlord, ManagerScope::All, [LandlordPermission::TenantsView, LandlordPermission::LeasesManage])->manager;
+        $leasesOnly = $this->createManager($this->landlord, ManagerScope::All, [LandlordPermission::TenantsView, LandlordPermission::LeasesManage])->manager;
+        $chargesOnly = $this->createManager($this->landlord, ManagerScope::All, [LandlordPermission::TenantsView, LandlordPermission::ChargesManage])->manager;
+        $both = $this->createManager($this->landlord, ManagerScope::All, [LandlordPermission::TenantsView, LandlordPermission::LeasesManage, LandlordPermission::ChargesManage])->manager;
 
-        $this->actingAs($charges)->post(route('leases.cancel', $lease))->assertForbidden();
-        $this->actingAs($leases)->post(route('leases.cancel', $lease))->assertSessionHasNoErrors();
+        $this->actingAs($leasesOnly)->post(route('leases.cancel', $lease))->assertForbidden();
+        $this->actingAs($chargesOnly)->post(route('leases.cancel', $lease))->assertForbidden();
+        $this->assertFalse($lease->fresh()?->isCancelled());
 
-        $this->assertSame($leases->id, AuditLog::query()->where('action', 'lease.cancelled')->firstOrFail()->actor_user_id);
+        $this->actingAs($both)->post(route('leases.cancel', $lease))->assertSessionHasNoErrors();
+        $this->assertSame($both->id, AuditLog::query()->where('action', 'lease.cancelled')->firstOrFail()->actor_user_id);
     }
 }
 ```
@@ -9348,16 +9715,21 @@ Expected: FAIL (route `leases.cancel` not defined).
 
 - [ ] **Step 3: Implement**
 
-In `app/Modules/Tenancy/Models/Lease.php` add after `lastDay()`:
+In `app/Modules/Tenancy/Policies/LeasePolicy.php` add:
 
 ```php
     /**
-     * A cancelled lease is zero-length: its last day is before its start. It never blocks the unit or bills.
+     * Cancelling voids the lease's invoices, so it needs the charge power (void) on top of the lease power.
      */
-    public function isCancelled(): bool
+    public function cancel(User $user, Lease $lease): bool
     {
-        return $this->terminated_on !== null
-            && $this->terminated_on->toDateString() < $this->starts_on->toDateString();
+        $scope = $this->access->forUser($user);
+
+        return $scope !== null
+            && $scope->grants(LandlordPermission::TenantsView)
+            && $scope->grants(LandlordPermission::LeasesManage)
+            && $scope->grants(LandlordPermission::ChargesManage)
+            && $scope->includes($lease->landlord_id, $lease->unit->property_id);
     }
 ```
 
@@ -9389,11 +9761,13 @@ use App\Modules\Payments\Exceptions\LeaseNotCancellableException;
 use App\Modules\Payments\Models\Payment;
 use App\Modules\Tenancy\Enums\LeaseStatus;
 use App\Modules\Tenancy\Models\Lease;
+use App\Support\BusinessDate;
 use Illuminate\Support\Facades\DB;
 
 /**
  * Undo a lease created by mistake: void its invoices (normal void journals) and make it zero-length
- * (terminated_on = starts_on - 1 day), all in one transaction. Only while it has no succeeded payments.
+ * (terminated_on = starts_on - 1 day), all in one transaction. Only while the lease is upcoming or still in its
+ * first rent period and has no succeeded payments, so it cannot be used to write off arrears.
  */
 final class CancelLease
 {
@@ -9409,6 +9783,10 @@ final class CancelLease
 
             if ($locked->isCancelled()) {
                 throw new LeaseNotCancellableException('This lease is already cancelled.');
+            }
+
+            if (BusinessDate::today()->toDateString() > $locked->firstPeriodEnd()->toDateString()) {
+                throw new LeaseNotCancellableException('Only a lease that has not started or is still in its first rent period can be cancelled.');
             }
 
             $hasPayments = Payment::query()
@@ -9466,7 +9844,7 @@ class LeaseCancellationController extends Controller
 
     public function __invoke(Request $request, Lease $lease, CancelLease $cancelLease): RedirectResponse
     {
-        Gate::authorize('update', $lease);
+        Gate::authorize('cancel', $lease);
 
         /** @var User $user */
         $user = $request->user();
@@ -9502,8 +9880,9 @@ Route::post('leases/{lease}/cancel', LeaseCancellationController::class)
 In `app/Modules/Payments/Http/Controllers/LeaseAccountController.php` add `use App\Modules\Payments\Enums\PaymentStatus;`, and next to the other `$can*` variables:
 
 ```php
-        $canCancel = Gate::allows('update', $lease)
+        $canCancel = Gate::allows('cancel', $lease)
             && ! $lease->isCancelled()
+            && BusinessDate::today()->toDateString() <= $lease->firstPeriodEnd()->toDateString()
             && ! Payment::query()->where('lease_id', $lease->id)->where('status', PaymentStatus::Succeeded->value)->exists();
 ```
 
@@ -9558,8 +9937,8 @@ git commit -m "feat(leases): cancel a mistaken lease, voiding its unpaid invoice
 - Test: `tests/Feature/Payments/LedgerInvariantTest.php`, whole suite
 
 **Interfaces:**
-- Consumes: `AssertsLedgerInvariants::assertLeaseLedgerMatchesInvoices()`, `GenerateInvoices`, `RecordOfflinePayment`, `ReversePayment`, `CreateOneOffCharge`, `VoidInvoice`, `ChargeTemplate::newFor()`.
-- Produces: a seeded randomized scenario proving, after every operation, that every journal balances, receivable == open invoice balances - unallocated credit, denormalized amounts and statuses agree with their parts, credit never coexists with unpaid invoices, and reversed payments hold no allocations.
+- Consumes: `AssertsLedgerInvariants::assertLeaseLedgerMatchesInvoices()`, `GenerateInvoices`, `RecordOfflinePayment` (with idempotency keys), `ReversePayment`, `CreateOneOffCharge`, `VoidInvoice`, `EndLease` (set/move the last day), `LeaseAccounts::receivableBalance()`, `ChargeTemplate::newFor()`.
+- Produces: a seeded randomized scenario proving, after every operation, that every journal balances, receivable == open invoice balances - unallocated credit, denormalized amounts and statuses agree with their parts, credit never coexists with unpaid invoices, and reversed payments hold no allocations; it also replays idempotency keys (no second write), moves the last day, and finally unwinds every payment and invoice back to a zero receivable.
 
 - [ ] **Step 1: Write the test**
 
@@ -9571,6 +9950,7 @@ Create `tests/Feature/Payments/LedgerInvariantTest.php`:
 namespace Tests\Feature\Payments;
 
 use App\Models\User;
+use App\Modules\Billing\Accounting\LeaseAccounts;
 use App\Modules\Billing\Actions\CreateOneOffCharge;
 use App\Modules\Billing\Actions\GenerateInvoices;
 use App\Modules\Billing\Actions\VoidInvoice;
@@ -9581,11 +9961,13 @@ use App\Modules\Payments\Actions\ReversePayment;
 use App\Modules\Payments\Models\Payment;
 use App\Modules\Portfolio\Models\Property;
 use App\Modules\Portfolio\Models\Unit;
+use App\Modules\Tenancy\Actions\EndLease;
 use App\Modules\Tenancy\Enums\LeasePeriod;
 use App\Modules\Tenancy\Models\Lease;
 use App\Support\Money;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Str;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Concerns\AssertsLedgerInvariants;
 use Tests\Concerns\CreatesLandlords;
@@ -9624,6 +10006,7 @@ class LedgerInvariantTest extends TestCase
         ]);
         ChargeTemplate::newFor($lease, 'Service', Money::of(750_000, 'NGN'));
         $reversals = 0;
+        $keys = [];
 
         for ($day = 0; $day < 150; $day++) {
             $today = $start->addDays($day);
@@ -9635,6 +10018,10 @@ class LedgerInvariantTest extends TestCase
             $roll = mt_rand(1, 12);
 
             if ($roll <= 2) {
+                // One in four submissions replays an earlier form (double click / retry): no second write.
+                $replay = $keys !== [] && mt_rand(1, 4) === 1;
+                $key = $replay ? $keys[mt_rand(0, count($keys) - 1)] : (string) Str::uuid();
+                $before = Payment::count();
                 app(RecordOfflinePayment::class)->handle(
                     $lease,
                     Money::of(mt_rand(1, 1_200) * 10_000, 'NGN'),
@@ -9642,13 +10029,21 @@ class LedgerInvariantTest extends TestCase
                     null,
                     null,
                     $owner,
+                    $key,
                 );
+                $this->assertSame($replay ? $before : $before + 1, Payment::count());
+                $keys[] = $key;
             } elseif ($roll === 3) {
                 $reversals += $this->reverseRandomPayment($owner);
             } elseif ($roll === 4) {
                 app(CreateOneOffCharge::class)->handle($lease, 'Repair', Money::of(mt_rand(1, 500) * 10_000, 'NGN'), $date->addDays(mt_rand(0, 30)));
             } elseif ($roll === 5) {
                 $this->voidRandomUnpaidInvoice($owner);
+            } elseif ($roll === 6) {
+                // Set or move the last day (today or later); billing follows it from the next generation.
+                $lastDay = $date->addDays(mt_rand(0, 200));
+                $endsOn = $lease->ends_on->toDateString();
+                app(EndLease::class)->handle($lease->fresh() ?? $lease, $lastDay->toDateString() > $endsOn ? CarbonImmutable::parse($endsOn) : $lastDay);
             }
 
             $this->assertLeaseLedgerMatchesInvoices($lease);
@@ -9657,6 +10052,18 @@ class LedgerInvariantTest extends TestCase
         $this->assertGreaterThan(4, Invoice::query()->where('kind', 'period')->count());
         $this->assertGreaterThan(4, Payment::count());
         $this->assertGreaterThan(0, $reversals);
+
+        // Unwind everything: reverse every payment, then void every invoice (now all unpaid). The receivable
+        // must return to exactly zero and every invariant must still hold.
+        foreach (Payment::query()->where('status', 'succeeded')->orderBy('id')->get() as $payment) {
+            app(ReversePayment::class)->handle($payment, 'Unwind', $owner);
+        }
+        foreach (Invoice::query()->where('status', '!=', 'void')->orderBy('id')->get() as $invoice) {
+            app(VoidInvoice::class)->handle($invoice, $owner);
+        }
+
+        $this->assertTrue(app(LeaseAccounts::class)->receivableBalance($lease)->isZero());
+        $this->assertLeaseLedgerMatchesInvoices($lease);
     }
 
     private function reverseRandomPayment(User $owner): int
