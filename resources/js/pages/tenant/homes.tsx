@@ -49,7 +49,9 @@ export default function MyHomes({ homes }: { homes: Home[] }) {
                                     </p>
                                     <p>Landlord: {home.landlord_name}</p>
                                     <p>
-                                        {home.starts_on} to {home.ends_on}
+                                        {home.cancelled
+                                            ? 'Cancelled by your landlord'
+                                            : `${home.starts_on} to ${home.ends_on}`}
                                     </p>
                                     <p>
                                         {formatMoney(home.rent)} ·{' '}

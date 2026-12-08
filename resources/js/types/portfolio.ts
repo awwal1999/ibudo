@@ -44,6 +44,7 @@ export type LeaseRow = {
     starts_on: string;
     ends_on: string;
     terminated_on: string | null;
+    cancelled: boolean;
     default_last_day: string;
     min_last_day: string;
     period_label: string;
@@ -64,6 +65,7 @@ export type TenantInvite = {
 };
 
 export type Home = {
+    cancelled: boolean;
     lease_id: number;
     landlord_name: string;
     property_name: string;

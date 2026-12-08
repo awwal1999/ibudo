@@ -32,9 +32,9 @@ export default function TenantLease({
                         description={`${home.landlord_name} · ${formatMoney(home.rent)} ${home.period_label.toLowerCase()}`}
                     />
                     <p className="text-sm text-muted-foreground">
-                        {home.starts_on} to {home.ends_on}
-                        {home.terminated_on &&
-                            `. Your last day: ${home.terminated_on}`}
+                        {home.cancelled
+                            ? 'Cancelled by your landlord.'
+                            : `${home.starts_on} to ${home.ends_on}${home.terminated_on ? `. Your last day: ${home.terminated_on}` : ''}`}
                     </p>
                 </div>
 

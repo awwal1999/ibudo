@@ -114,6 +114,7 @@ class RouteInventoryTest extends TestCase
             'payments.csv' => $landlordStack,
             'payments.proof' => $landlordStack,
             'leases.show' => $landlordStack,
+            'leases.cancel' => $landlordStack,
             'tenant.leases.show' => ['auth', 'phone.verified', 'active.role:tenant'],
         ];
 

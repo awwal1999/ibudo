@@ -37,7 +37,8 @@ class MyHomesController extends Controller
                 'rent' => $lease->rent,
                 'period_label' => $lease->period->label(),
                 'status' => $lease->status->value,
-                'status_label' => $lease->status->label(),
+                'status_label' => $lease->statusLabel(),
+                'cancelled' => $lease->isCancelled(),
             ]);
 
         return Inertia::render('tenant/homes', ['homes' => $homes]);

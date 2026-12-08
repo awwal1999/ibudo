@@ -173,11 +173,17 @@ export default function TenantsShow({ tenant, leases, invite, can }: Props) {
                                         </td>
                                         <td className="py-2">
                                             {lease.starts_on} to {lease.ends_on}
-                                            {lease.terminated_on && (
+                                            {lease.cancelled ? (
                                                 <div className="text-muted-foreground">
-                                                    Last day{' '}
-                                                    {lease.terminated_on}
+                                                    Cancelled
                                                 </div>
+                                            ) : (
+                                                lease.terminated_on && (
+                                                    <div className="text-muted-foreground">
+                                                        Last day{' '}
+                                                        {lease.terminated_on}
+                                                    </div>
+                                                )
                                             )}
                                         </td>
                                         <td className="py-2">

@@ -39,10 +39,11 @@ class TenantLeaseController extends Controller
                 'starts_on' => $lease->starts_on->toDateString(),
                 'ends_on' => $lease->ends_on->toDateString(),
                 'terminated_on' => $lease->terminated_on?->toDateString(),
+                'cancelled' => $lease->isCancelled(),
                 'rent' => $lease->rent,
                 'period_label' => $lease->period->label(),
                 'status' => $lease->status->value,
-                'status_label' => $lease->status->label(),
+                'status_label' => $lease->statusLabel(),
             ],
             'account' => $summary->for($lease),
             'invoices' => Invoice::query()

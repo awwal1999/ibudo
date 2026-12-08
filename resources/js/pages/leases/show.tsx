@@ -14,6 +14,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { formatMoney } from '@/lib/money';
 import { markVoid } from '@/routes/invoices';
+import { cancel } from '@/routes/leases';
 import { proof, reverse } from '@/routes/payments';
 import { index as tenantsIndex, show as tenantShow } from '@/routes/tenants';
 import type {
@@ -35,6 +36,7 @@ type Props = {
         manage_charges: boolean;
         record_payment: boolean;
         view_payments: boolean;
+        cancel: boolean;
     };
 };
 
@@ -88,6 +90,7 @@ export default function LeasesShow({
                                 {lease.billing_starts_on}.
                             </p>
                         )}
+                        <InputError message={errors.lease} />
                     </div>
                     <div className="flex gap-2">
                         {can.manage_charges && (
@@ -100,6 +103,17 @@ export default function LeasesShow({
                             <RecordPaymentDialog
                                 leaseId={lease.id}
                                 today={today}
+                            />
+                        )}
+                        {can.cancel && (
+                            <ConfirmAction
+                                form={cancel.form(lease.id)}
+                                triggerLabel="Cancel lease"
+                                variant="outline"
+                                title="Cancel this lease?"
+                                description="Use this for a lease created by mistake. Its unpaid invoices are voided and the unit is free for a corrected lease with the same dates. This cannot be undone."
+                                confirmLabel="Cancel lease"
+                                testId="cancel-lease"
                             />
                         )}
                     </div>

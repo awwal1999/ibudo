@@ -110,6 +110,14 @@ class Lease extends Model
     }
 
     /**
+     * The status shown to people: a cancelled lease reads "Cancelled" rather than "Ended".
+     */
+    public function statusLabel(): string
+    {
+        return $this->isCancelled() ? 'Cancelled' : $this->status->label();
+    }
+
+    /**
      * Last day of the first rent period (capped at ends_on). Cancelling is allowed up to this day (Task 13).
      */
     public function firstPeriodEnd(): CarbonImmutable

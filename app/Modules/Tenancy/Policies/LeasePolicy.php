@@ -47,4 +47,18 @@ class LeasePolicy
             && $scope->grants(LandlordPermission::TenantsView)
             && $scope->includes($lease->landlord_id, $lease->unit->property_id);
     }
+
+    /**
+     * Cancelling voids the lease's invoices, so it needs the charge power (void) on top of the lease power.
+     */
+    public function cancel(User $user, Lease $lease): bool
+    {
+        $scope = $this->access->forUser($user);
+
+        return $scope !== null
+            && $scope->grants(LandlordPermission::TenantsView)
+            && $scope->grants(LandlordPermission::LeasesManage)
+            && $scope->grants(LandlordPermission::ChargesManage)
+            && $scope->includes($lease->landlord_id, $lease->unit->property_id);
+    }
 }
