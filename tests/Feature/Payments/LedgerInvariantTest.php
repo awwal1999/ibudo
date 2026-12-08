@@ -7,14 +7,20 @@ use App\Modules\Billing\Accounting\LeaseAccounts;
 use App\Modules\Billing\Actions\CreateOneOffCharge;
 use App\Modules\Billing\Actions\GenerateInvoices;
 use App\Modules\Billing\Actions\VoidInvoice;
+use App\Modules\Billing\Actions\WaiveLateFee;
 use App\Modules\Billing\Models\ChargeTemplate;
 use App\Modules\Billing\Models\Invoice;
+use App\Modules\Billing\Models\InvoiceLine;
 use App\Modules\Payments\Actions\RecordOfflinePayment;
 use App\Modules\Payments\Actions\ReversePayment;
 use App\Modules\Payments\Models\Payment;
+use App\Modules\Payments\Models\TenantPaymentEvent;
 use App\Modules\Portfolio\Models\Property;
 use App\Modules\Portfolio\Models\Unit;
 use App\Modules\Tenancy\Actions\EndLease;
+use App\Modules\Tenancy\Actions\UpdateLateFee;
+use App\Modules\Tenancy\Data\LateFeeSettings;
+use App\Modules\Tenancy\Enums\LateFeeType;
 use App\Modules\Tenancy\Enums\LeasePeriod;
 use App\Modules\Tenancy\Enums\LeaseStatus;
 use App\Modules\Tenancy\Models\Lease;
@@ -22,6 +28,7 @@ use App\Support\Money;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Str;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Random\Engine\Mt19937;
@@ -42,7 +49,7 @@ class LedgerInvariantTest extends TestCase
      */
     public static function seeds(): array
     {
-        return ['seed 20261209' => [20261209], 'seed 7' => [7], 'seed 424242' => [424242]];
+        return ['seed 20261209' => [20261209], 'seed 8' => [8], 'seed 424242' => [424242]];
     }
 
     /**
@@ -51,6 +58,7 @@ class LedgerInvariantTest extends TestCase
     #[DataProvider('seeds')]
     public function test_random_operations_keep_the_ledger_and_invoices_consistent(int $seed): void
     {
+        Exceptions::fake();
         $this->rng = new Randomizer(new Mt19937($seed));
         $start = CarbonImmutable::parse('2027-01-01 09:00:00', 'Africa/Lagos');
         $this->travelTo($start);
@@ -65,20 +73,26 @@ class LedgerInvariantTest extends TestCase
             'rent' => Money::of(10_000_000, 'NGN'),
         ]);
         ChargeTemplate::newFor($lease, 'Service', Money::of(750_000, 'NGN'));
+        // A recurring fee from day one so late fees and waivers happen often; changed at random below.
+        app(UpdateLateFee::class)->handle($lease, new LateFeeSettings(LateFeeType::Flat, 500_000, 3, true));
         $reversals = 0;
+        $waivers = 0;
+        $settingsChanges = 0;
         $keys = [];
 
-        // 240 days so a last day can pass and the daily sync ends the lease mid-run (seed 7 does).
+        // 240 days so a last day can pass and the daily sync ends the lease mid-run; arrears keep accruing after.
         for ($day = 0; $day < 240; $day++) {
             $today = $start->addDays($day);
             $this->travelTo($today);
             $date = CarbonImmutable::parse($today->toDateString());
 
-            // The daily jobs, in production order: statuses at 00:05, then invoices.
-            Artisan::call('leases:sync-statuses');
+            // The daily jobs, in production order: statuses 00:05, invoices 00:10, overdue and late fees 00:15.
+            // A job swallows per-lease failures (report + exit 1), so assert the exit code to see them here.
+            $this->assertSame(0, Artisan::call('leases:sync-statuses'), Artisan::output());
             app(GenerateInvoices::class)->handle($lease);
+            $this->assertSame(0, Artisan::call('invoices:mark-overdue'), Artisan::output());
 
-            $roll = $this->rng->getInt(1, 12);
+            $roll = $this->rng->getInt(1, 14);
 
             if ($roll <= 2) {
                 // One in four submissions replays an earlier form (double click / retry): no second write.
@@ -112,6 +126,11 @@ class LedgerInvariantTest extends TestCase
                 if ($current->status === LeaseStatus::Active) {
                     app(EndLease::class)->handle($current, $lastDay->toDateString() > $endsOn ? CarbonImmutable::parse($endsOn) : $lastDay);
                 }
+            } elseif ($roll === 7) {
+                app(UpdateLateFee::class)->handle($lease, $this->randomLateFee());
+                $settingsChanges++;
+            } elseif ($roll === 8) {
+                $waivers += $this->waiveRandomLateFee($owner);
             }
 
             $this->assertLeaseLedgerMatchesInvoices($lease);
@@ -120,9 +139,13 @@ class LedgerInvariantTest extends TestCase
         $this->assertGreaterThan(4, Invoice::query()->where('kind', 'period')->count());
         $this->assertGreaterThan(4, Payment::count());
         $this->assertGreaterThan(0, $reversals);
+        $this->assertGreaterThan(0, $settingsChanges);
+        $this->assertGreaterThan(0, InvoiceLine::query()->where('type', 'late_fee')->count());
+        $this->assertGreaterThan(0, $waivers);
+        $this->assertGreaterThan(0, TenantPaymentEvent::query()->where('kind', 'overdue')->count());
 
         // Unwind everything: reverse every payment, then void every invoice (now all unpaid). The receivable
-        // must return to exactly zero and every invariant must still hold.
+        // must return to exactly zero, no payment event may stay live, and every invariant must still hold.
         foreach (Payment::query()->where('status', 'succeeded')->orderBy('id')->get() as $payment) {
             app(ReversePayment::class)->handle($payment, 'Unwind', $owner);
         }
@@ -131,7 +154,9 @@ class LedgerInvariantTest extends TestCase
         }
 
         $this->assertTrue(app(LeaseAccounts::class)->receivableBalance($lease)->isZero());
+        $this->assertSame(0, TenantPaymentEvent::query()->whereNotNull('payment_id')->whereNull('reversed_at')->count());
         $this->assertLeaseLedgerMatchesInvoices($lease);
+        Exceptions::assertNothingReported();
     }
 
     private function reverseRandomPayment(User $owner): int
@@ -154,5 +179,38 @@ class LedgerInvariantTest extends TestCase
         if ($invoices->isNotEmpty()) {
             app(VoidInvoice::class)->handle($invoices[$this->rng->getInt(0, $invoices->count() - 1)], $owner);
         }
+    }
+
+    private function randomLateFee(): LateFeeSettings
+    {
+        $grace = $this->rng->getInt(0, 10);
+        $recurring = $this->rng->getInt(0, 1) === 1;
+
+        return match ($this->rng->getInt(0, 2)) {
+            0 => LateFeeSettings::none(),
+            1 => new LateFeeSettings(LateFeeType::Flat, $this->rng->getInt(1, 1_000) * 1_000, $grace, $recurring),
+            default => new LateFeeSettings(LateFeeType::Percent, $this->rng->getInt(1, 2_000), $grace, $recurring),
+        };
+    }
+
+    private function waiveRandomLateFee(User $owner): int
+    {
+        $lines = InvoiceLine::query()
+            ->select('invoice_lines.*')
+            ->join('invoices', 'invoices.id', '=', 'invoice_lines.invoice_id')
+            ->where('invoice_lines.type', 'late_fee')
+            ->whereNull('invoice_lines.waived_at')
+            ->where('invoice_lines.paid_amount', 0)
+            ->where('invoices.status', '!=', 'void')
+            ->orderBy('invoice_lines.id')
+            ->get();
+
+        if ($lines->isEmpty()) {
+            return 0;
+        }
+
+        app(WaiveLateFee::class)->handle($lines[$this->rng->getInt(0, $lines->count() - 1)], $owner);
+
+        return 1;
     }
 }

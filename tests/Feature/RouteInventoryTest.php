@@ -127,4 +127,19 @@ class RouteInventoryTest extends TestCase
             }
         }
     }
+
+    public function test_phase_3b_routes_exist_with_their_guards(): void
+    {
+        $landlordStack = ['auth', 'phone.verified', 'active.role:landlord,manager', 'landlord.context'];
+
+        foreach (['leases.late-fee.update' => 'PUT', 'invoice-lines.waive' => 'POST'] as $name => $method) {
+            $route = Route::getRoutes()->getByName($name);
+            $this->assertNotNull($route, "Route [{$name}] is missing");
+            $this->assertContains($method, $route->methods(), "{$name} should accept {$method}");
+
+            foreach ($landlordStack as $required) {
+                $this->assertContains($required, $route->gatherMiddleware(), "{$name} is missing {$required}");
+            }
+        }
+    }
 }

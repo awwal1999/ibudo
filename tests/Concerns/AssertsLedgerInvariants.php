@@ -31,8 +31,9 @@ trait AssertsLedgerInvariants
     }
 
     /**
-     * Receivable balance == sum(open invoice totals - paid) - unallocated credit, plus every denormalized
-     * amount and status agrees with its parts.
+     * Receivable balance == sum(unpaid invoice totals - paid) - unallocated credit (late fees and waivers move both
+     * the total and the ledger), plus every denormalized amount, total and status agrees with its parts, and the
+     * tenant payment events agree with the allocations.
      */
     protected function assertLeaseLedgerMatchesInvoices(Lease $lease): void
     {
@@ -69,6 +70,18 @@ trait AssertsLedgerInvariants
             ->whereRaw('paid_amount <> (select coalesce(sum(l.paid_amount), 0) from invoice_lines l where l.invoice_id = invoices.id)')
             ->count(), 'An invoice paid_amount differs from its lines.');
 
+        $this->assertSame(0, DB::table('invoices')
+            ->where('lease_id', $lease->id)
+            ->whereRaw('total <> (select coalesce(sum(l.amount), 0) from invoice_lines l where l.invoice_id = invoices.id and l.waived_at is null)')
+            ->count(), 'An invoice total differs from its unwaived lines.');
+
+        $this->assertSame(0, DB::table('invoice_lines')
+            ->join('invoices', 'invoices.id', '=', 'invoice_lines.invoice_id')
+            ->where('invoices.lease_id', $lease->id)
+            ->where('invoice_lines.type', 'late_fee')
+            ->where('invoices.kind', '!=', 'period')
+            ->count(), 'A late fee is on a one-off invoice.');
+
         // Overdue only while money is owed after the due date. A past-due invoice untouched since midnight may still
         // read open or part paid until invoices:mark-overdue runs (accepted lag), never the other way round.
         $this->assertSame(0, DB::table('invoices')
@@ -79,6 +92,21 @@ trait AssertsLedgerInvariants
                 [BusinessDate::today()->toDateString()],
             )
             ->count(), 'An invoice status disagrees with its paid amount or due date.');
+
+        // Every allocation share became one payment event; a reversal releases both together.
+        $liveShares = (int) DB::table('tenant_payment_events')
+            ->where('lease_id', $lease->id)
+            ->whereNotNull('payment_id')
+            ->whereNull('reversed_at')
+            ->sum('amount');
+        $this->assertSame($allocated, $liveShares, 'Live payment events differ from live allocations.');
+
+        $this->assertSame(0, DB::table('tenant_payment_events')
+            ->join('payments', 'payments.id', '=', 'tenant_payment_events.payment_id')
+            ->where('tenant_payment_events.lease_id', $lease->id)
+            ->where('payments.status', '!=', 'succeeded')
+            ->whereNull('tenant_payment_events.reversed_at')
+            ->count(), 'A reversed payment still has live payment events.');
 
         $this->assertEveryJournalBalances();
     }
