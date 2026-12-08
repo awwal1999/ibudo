@@ -59,7 +59,8 @@ export default function PropertiesShow({ property, units, can }: Props) {
                                         <td className="py-2">
                                             {unit.occupied ? (
                                                 <Badge>
-                                                    {unit.tenant_name}
+                                                    {unit.tenant_name ??
+                                                        'Occupied'}
                                                 </Badge>
                                             ) : can.create_lease ? (
                                                 <Link

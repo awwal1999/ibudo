@@ -1,4 +1,4 @@
-import { Head, Link } from '@inertiajs/react';
+import { Head, Link, usePage } from '@inertiajs/react';
 import Heading from '@/components/heading';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { dashboard } from '@/routes';
@@ -57,13 +57,19 @@ export default function LandlordDashboard({
 }: {
     overview: Overview;
 }) {
+    const isManager = usePage().props.auth.activeRole === 'manager';
+
     return (
         <>
             <Head title="Dashboard" />
             <div className="space-y-6 p-4">
                 <Heading title="Overview" />
 
-                {overview.properties === 0 ? (
+                {overview.properties === 0 && isManager ? (
+                    <p className="text-sm text-muted-foreground">
+                        No properties assigned to you yet.
+                    </p>
+                ) : overview.properties === 0 ? (
                     <p className="text-sm text-muted-foreground">
                         No properties yet.{' '}
                         <Link href={propertiesIndex()} className="underline">

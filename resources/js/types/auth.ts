@@ -13,10 +13,20 @@ export type User = {
     [key: string]: unknown;
 };
 
+/** Mirrors App\Modules\Identity\Enums\Role. */
+export type Role =
+    | 'landlord'
+    | 'manager'
+    | 'tenant'
+    | 'staff_support'
+    | 'staff_finance'
+    | 'staff_ops'
+    | 'super_admin';
+
 export type Auth = {
     user: User;
-    roles: string[];
-    activeRole: string | null;
+    roles: Role[];
+    activeRole: Role | null;
 };
 
 export type TwoFactorSetupData = {

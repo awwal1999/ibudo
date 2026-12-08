@@ -127,8 +127,9 @@ export default function ManagersIndex({ managers, invites }: Props) {
                                                 </Badge>
                                             ) : (
                                                 <span className="text-muted-foreground">
-                                                    Sent {invite.sent_on},
-                                                    expires {invite.expires_on}
+                                                    {invite.sent_on
+                                                        ? `Sent ${invite.sent_on}, expires ${invite.expires_on}`
+                                                        : `Expires ${invite.expires_on}`}
                                                 </span>
                                             )}
                                         </td>
@@ -151,11 +152,11 @@ export default function ManagersIndex({ managers, invites }: Props) {
                                                 form={destroyInvite.form(
                                                     invite.id,
                                                 )}
-                                                triggerLabel="Cancel"
+                                                triggerLabel="Cancel invite"
                                                 triggerSize="sm"
                                                 title="Cancel this invite?"
                                                 description={`The link sent to ${invite.phone} will stop working.`}
-                                                confirmLabel="Cancel invite"
+                                                confirmLabel="Yes, cancel invite"
                                                 testId={`cancel-invite-${invite.id}`}
                                             />
                                         </td>

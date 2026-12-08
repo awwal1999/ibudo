@@ -11,13 +11,13 @@ import { useMobileNavigation } from '@/hooks/use-mobile-navigation';
 import { logout } from '@/routes';
 import { update as updateActiveRole } from '@/routes/active-role';
 import { edit } from '@/routes/profile';
-import type { User } from '@/types';
+import type { Role, User } from '@/types';
 
 type Props = {
     user: User;
 };
 
-const roleLabels: Record<string, string> = {
+const roleLabels: Partial<Record<Role, string>> = {
     landlord: 'Landlord',
     manager: 'Manager',
     tenant: 'Tenant',

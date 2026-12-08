@@ -13,7 +13,7 @@ export default function ChooseLandlord({ landlords }: Props) {
             <div className="max-w-xl space-y-6 p-4">
                 <Heading
                     title="Who are you working for?"
-                    description="Choose the landlord whose properties you want to manage. You can switch at any time from the sidebar."
+                    description="Choose the landlord whose properties you want to manage. You can switch later from the landlord menu at the top of the sidebar."
                 />
                 {landlords.length === 0 ? (
                     <p className="text-sm text-muted-foreground">

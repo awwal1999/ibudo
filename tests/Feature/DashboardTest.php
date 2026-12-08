@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Inertia\Testing\AssertableInertia;
 use Tests\TestCase;
 
 class DashboardTest extends TestCase
@@ -39,5 +40,13 @@ class DashboardTest extends TestCase
             ->assertRedirect(route('phone.verification.notice'));
         $this->actingAs($user)->put(route('active-role.update'), ['role' => 'landlord'])
             ->assertRedirect(route('phone.verification.notice'));
+    }
+
+    public function test_roleless_user_gets_the_empty_state_dashboard(): void
+    {
+        $user = User::factory()->create();
+
+        $this->actingAs($user)->get(route('dashboard'))
+            ->assertInertia(fn (AssertableInertia $page) => $page->component('dashboard')->where('nav', null));
     }
 }

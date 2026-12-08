@@ -75,7 +75,9 @@ export default function TenantsShow({ tenant, leases, invite, can }: Props) {
                                 <p className="text-sm text-muted-foreground">
                                     {invite.expired
                                         ? `The invite expired on ${invite.expires_on}.`
-                                        : `Invite sent ${invite.sent_on}, expires ${invite.expires_on}.`}
+                                        : invite.sent_on
+                                          ? `Invite sent ${invite.sent_on}, expires ${invite.expires_on}.`
+                                          : `Invite expires ${invite.expires_on}.`}
                                 </p>
                                 <div className="flex gap-2">
                                     <Form {...storeInvite.form(tenant.id)}>
@@ -120,6 +122,16 @@ export default function TenantsShow({ tenant, leases, invite, can }: Props) {
                                 </Form>
                             </>
                         )}
+                        <InputError message={errors.phone} />
+                    </section>
+                )}
+
+                {tenant.has_account && (
+                    <section className="space-y-2 rounded-md border p-4">
+                        <h2 className="font-semibold">Ibudo account</h2>
+                        <p className="text-sm text-muted-foreground">
+                            Linked to an Ibudo account
+                        </p>
                     </section>
                 )}
 
