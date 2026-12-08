@@ -11,8 +11,10 @@ use App\Modules\Ledger\Posting\PostJournal;
 use App\Modules\Payments\Allocation\AllocateLeasePayments;
 use App\Modules\Payments\Enums\PaymentStatus;
 use App\Modules\Payments\Exceptions\PaymentNotReversibleException;
+use App\Modules\Payments\History\PaymentHistory;
 use App\Modules\Payments\Models\Payment;
 use App\Modules\Tenancy\Models\Lease;
+use App\Support\BusinessDate;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -25,6 +27,7 @@ final class ReversePayment
         private readonly PostJournal $post,
         private readonly LeaseAccounts $accounts,
         private readonly AllocateLeasePayments $allocate,
+        private readonly PaymentHistory $history,
     ) {}
 
     public function handle(Payment $payment, string $reason, User $by): Payment
@@ -64,7 +67,13 @@ final class ReversePayment
                 'reversal_reason' => $reason,
             ])->save();
 
+            $this->history->reverse($payment);
             $this->allocate->handle($lease->id);
+
+            // Invoices this payment had paid may be past due again: record overdue now, not at tonight's run.
+            foreach (Invoice::query()->with('lease')->whereKey($invoiceIds)->orderBy('id')->get() as $invoice) {
+                $this->history->recordOverdue($invoice, BusinessDate::today());
+            }
 
             return $payment;
         });

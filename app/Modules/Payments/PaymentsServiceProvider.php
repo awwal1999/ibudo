@@ -3,7 +3,9 @@
 namespace App\Modules\Payments;
 
 use App\Modules\Billing\Events\InvoicesIssued;
+use App\Modules\Billing\Events\OverdueInvoicesFound;
 use App\Modules\Payments\Listeners\AllocateAfterInvoicesIssued;
+use App\Modules\Payments\Listeners\RecordOverdueEvents;
 use App\Modules\Payments\Models\Payment;
 use App\Modules\Payments\Policies\PaymentPolicy;
 use App\Modules\Portfolio\PortfolioServiceProvider;
@@ -24,6 +26,7 @@ class PaymentsServiceProvider extends ServiceProvider
         Relation::morphMap(['payment' => Payment::class]);
 
         Event::listen(InvoicesIssued::class, AllocateAfterInvoicesIssued::class);
+        Event::listen(OverdueInvoicesFound::class, RecordOverdueEvents::class);
 
         Route::middleware(PortfolioServiceProvider::LANDLORD_MIDDLEWARE)->group(__DIR__.'/routes.php');
         Route::middleware(TenancyServiceProvider::TENANT_MIDDLEWARE)->group(__DIR__.'/routes-tenant.php');
