@@ -67,7 +67,7 @@ final class ReversePayment
                 'reversal_reason' => $reason,
             ])->save();
 
-            $this->history->reverse($payment);
+            $this->history->reverse($payment, $invoiceIds);
             $this->allocate->handle($lease->id);
 
             // Invoices this payment had paid may be past due again: record overdue now, not at tonight's run.

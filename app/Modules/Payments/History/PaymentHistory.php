@@ -72,12 +72,28 @@ final class PaymentHistory
     }
 
     /**
-     * A reversed payment's events stop counting. Rows are never deleted.
+     * A reversed payment's events stop counting. The invoices it had paid are unpaid again, so their completion
+     * (on_time or late) events stop counting too, whichever payment wrote them: at most one live completion per
+     * invoice, none while it is unpaid. Re-allocation then records a fresh completion if credit settles it. Rows are
+     * never deleted. Call after the invoices are re-synced and before re-allocation.
+     *
+     * @param  iterable<int>  $invoiceIds  invoices the payment had money on
      */
-    public function reverse(Payment $payment): void
+    public function reverse(Payment $payment, iterable $invoiceIds): void
     {
         TenantPaymentEvent::query()
             ->where('payment_id', $payment->id)
+            ->whereNull('reversed_at')
+            ->update(['reversed_at' => now()]);
+
+        $reopened = Invoice::query()
+            ->whereKey(collect($invoiceIds)->all())
+            ->where('status', '!=', InvoiceStatus::Paid->value)
+            ->pluck('id');
+
+        TenantPaymentEvent::query()
+            ->whereIn('invoice_id', $reopened)
+            ->whereIn('kind', [PaymentEventKind::OnTime->value, PaymentEventKind::Late->value])
             ->whereNull('reversed_at')
             ->update(['reversed_at' => now()]);
     }
