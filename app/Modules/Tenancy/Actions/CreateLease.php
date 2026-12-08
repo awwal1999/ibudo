@@ -24,6 +24,8 @@ final class CreateLease
      * @param  BillingStart  $billingStart  LeaseStart bills every period; CurrentPeriod starts at the period containing
      *                                      today; NextPeriod (tenant paid the current period) at the first start after
      *                                      today. Upcoming leases only allow LeaseStart.
+     *
+     * @throws BillingStartNotAllowedException when the choice is not allowed or leaves nothing to bill
      */
     public function handle(
         Unit $unit,
@@ -74,6 +76,10 @@ final class CreateLease
                 BillingStart::CurrentPeriod => $period->currentStart($startsOn, $today),
                 BillingStart::NextPeriod => $period->firstStartAfter($startsOn, $today),
             };
+
+            if ($billingStartsOn->toDateString() > $endsOn->toDateString()) {
+                throw BillingStartNotAllowedException::nothingToBill();
+            }
 
             if (! $period->isPeriodStart($startsOn, $billingStartsOn)) {
                 throw new LogicException('Billing must start on a period boundary.');

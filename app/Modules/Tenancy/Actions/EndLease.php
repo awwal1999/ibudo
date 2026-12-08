@@ -20,9 +20,11 @@ final class EndLease
      * (occupancy follows the status). A changed last day must be today or later. Issued invoices are never touched,
      * including ones past a last day moved earlier (the landlord voids them). Upcoming leases are cancelled instead.
      *
+     * Setting the last day it already has is a no-op (the result reports no change).
+     *
      * @throws LeaseOverlapException when the new last day runs into the unit's next lease
      */
-    public function handle(Lease $lease, ?CarbonImmutable $lastDay): void
+    public function handle(Lease $lease, ?CarbonImmutable $lastDay): LastDayChange
     {
         $day = $lastDay?->toDateString();
 
@@ -30,7 +32,7 @@ final class EndLease
             throw new InvalidArgumentException('The last day must fall within the lease dates.');
         }
 
-        DB::transaction(function () use ($lease, $day): void {
+        $change = DB::transaction(function () use ($lease, $day): LastDayChange {
             // Same lock order as CreateLease (unit, then lease), so lease creation and last-day changes serialize.
             Unit::query()->whereKey($lease->unit_id)->lockForUpdate()->firstOrFail();
             $locked = Lease::query()->whereKey($lease->id)->lockForUpdate()->firstOrFail();
@@ -48,7 +50,14 @@ final class EndLease
                 throw new LogicException('This lease has no last day to undo.');
             }
 
-            if ($day !== null && $locked->terminated_on !== null && $day < $today) {
+            $before = $locked->terminated_on?->toDateString();
+            $statusBefore = $locked->status;
+
+            if ($day === $before) {
+                return new LastDayChange($statusBefore, $before, $statusBefore, $before);
+            }
+
+            if ($day !== null && $before !== null && $day < $today) {
                 throw new InvalidArgumentException('A new last day cannot be in the past.');
             }
 
@@ -72,8 +81,12 @@ final class EndLease
             }
 
             $locked->save();
+
+            return new LastDayChange($statusBefore, $before, $locked->status, $day);
         });
 
         $lease->refresh();
+
+        return $change;
     }
 }

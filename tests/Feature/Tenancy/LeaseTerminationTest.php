@@ -284,4 +284,54 @@ class LeaseTerminationTest extends TestCase
                 ->where('leases.0.can_change_last_day', true)
                 ->where('leases.0.min_last_day', '2027-01-15'));
     }
+
+    public function test_setting_the_same_last_day_again_changes_nothing(): void
+    {
+        $lease = $this->lease();
+        // Owner lease writes are not audited (ManagerAudit), so act as a manager.
+        $owner = $this->createManager($lease->tenant->landlord, ManagerScope::All, [LandlordPermission::TenantsView, LandlordPermission::LeasesManage])->manager;
+        $this->actingAs($owner)->post(route('leases.end', $lease), ['terminated_on' => '2027-03-31'])->assertSessionHasNoErrors();
+
+        $this->actingAs($owner)->post(route('leases.end', $lease), ['terminated_on' => '2027-03-31'])
+            ->assertSessionHasNoErrors()
+            ->assertInertiaFlash('toast', ['type' => 'info', 'message' => 'Nothing changed.']);
+
+        $this->assertSame('2027-03-31', $lease->fresh()?->terminated_on?->toDateString());
+        $this->assertSame(1, AuditLog::query()->where('subject_id', $lease->id)->where('action', 'like', 'lease.%')->count());
+    }
+
+    public function test_undoing_the_end_is_audited_as_end_undone(): void
+    {
+        $lease = $this->lease();
+        // Owner lease writes are not audited (ManagerAudit), so act as a manager.
+        $owner = $this->createManager($lease->tenant->landlord, ManagerScope::All, [LandlordPermission::TenantsView, LandlordPermission::LeasesManage])->manager;
+        $this->actingAs($owner)->post(route('leases.end', $lease), ['terminated_on' => '2027-03-31'])->assertSessionHasNoErrors();
+
+        $this->actingAs($owner)->post(route('leases.end', $lease), ['undo' => '1'])->assertSessionHasNoErrors();
+
+        $log = AuditLog::query()->where('action', 'lease.end_undone')->firstOrFail();
+        $this->assertSame(['status' => 'active', 'terminated_on' => '2027-03-31'], $log->before);
+        $this->assertSame(['status' => 'active', 'terminated_on' => null], $log->after);
+        $this->assertSame(0, AuditLog::query()->where('action', 'lease.last_day_changed')->count());
+    }
+
+    public function test_billing_start_with_nothing_left_to_bill_is_refused(): void
+    {
+        $cases = [
+            // Today is 2027-01-15: the next monthly period (2027-02-01) is after the lease ends.
+            ['2026-02-01', '2027-01-31', 'next_period'],
+            // The lease already ended; its "current period" start is after its end.
+            ['2026-01-01', '2026-06-30', 'current_period'],
+        ];
+
+        foreach ($cases as [$startsOn, $endsOn, $choice]) {
+            $existing = $this->lease(['starts_on' => '2025-01-01', 'ends_on' => '2025-12-31', 'status' => LeaseStatus::Ended]);
+
+            $this->actingAs($existing->tenant->landlord->owner)
+                ->post(route('leases.store'), $this->payload($existing, ['starts_on' => $startsOn, 'ends_on' => $endsOn, 'period' => 'monthly', 'billing_start' => $choice]))
+                ->assertSessionHasErrors(['billing_start' => 'Nothing left to bill on this lease. Choose another option.']);
+
+            $this->assertSame(1, Lease::where('unit_id', $existing->unit_id)->count());
+        }
+    }
 }

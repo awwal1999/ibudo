@@ -125,29 +125,31 @@ class LeaseController extends Controller
     {
         Gate::authorize('update', $lease);
 
-        $firstLastDay = $lease->terminated_on === null;
-        $before = ['status' => $lease->status->value, 'terminated_on' => $lease->terminated_on?->toDateString()];
-
         try {
-            $endLease->handle($lease, $request->lastDay());
+            $change = $endLease->handle($lease, $request->lastDay());
         } catch (LeaseOverlapException $e) {
             return back()->withErrors(['lease' => $e->getMessage()]);
         } catch (LogicException $e) {
             return back()->withErrors(['lease' => $e->getMessage()]);
         }
 
-        $after = ['status' => $lease->status->value, 'terminated_on' => $lease->terminated_on?->toDateString()];
+        if (! $change->changed()) {
+            Inertia::flash('toast', ['type' => 'info', 'message' => 'Nothing changed.']);
 
-        if ($firstLastDay) {
-            $this->audit->record($this->user($request), 'lease.ended', $lease, ['status' => $before['status']], $after);
-        } else {
-            $this->audit->record($this->user($request), 'lease.last_day_changed', $lease, $before, $after);
+            return back();
         }
 
+        $after = ['status' => $change->statusAfter->value, 'terminated_on' => $change->lastDayAfter];
+        $before = $change->lastDayBefore === null
+            ? ['status' => $change->statusBefore->value]
+            : ['status' => $change->statusBefore->value, 'terminated_on' => $change->lastDayBefore];
+
+        $this->audit->record($this->user($request), $change->auditAction(), $lease, $before, $after);
+
         Inertia::flash('toast', ['type' => 'success', 'message' => match (true) {
-            $lease->terminated_on === null => 'Last day removed. The lease runs to its end date.',
-            $lease->status === LeaseStatus::Ended => 'Lease ended.',
-            default => "Last day set. The lease ends after {$lease->terminated_on->toDateString()}.",
+            $change->lastDayAfter === null => 'Last day removed. The lease runs to its end date.',
+            $change->statusAfter === LeaseStatus::Ended => 'Lease ended.',
+            default => "Last day set. The lease ends after {$change->lastDayAfter}.",
         }]);
 
         return back();
