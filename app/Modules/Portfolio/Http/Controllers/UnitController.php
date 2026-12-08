@@ -3,6 +3,7 @@
 namespace App\Modules\Portfolio\Http\Controllers;
 
 use App\Http\Controllers\Controller;
+use App\Modules\Portfolio\Contracts\UnitOccupancy;
 use App\Modules\Portfolio\Http\Requests\UnitRequest;
 use App\Modules\Portfolio\Models\Property;
 use App\Modules\Portfolio\Models\Unit;
@@ -15,6 +16,8 @@ use Throwable;
 
 class UnitController extends Controller
 {
+    public function __construct(private readonly UnitOccupancy $occupancy) {}
+
     public function store(UnitRequest $request, Property $property): RedirectResponse
     {
         Gate::authorize('update', $property);
@@ -54,7 +57,7 @@ class UnitController extends Controller
     {
         Gate::authorize('delete', $unit);
 
-        if ($unit->leases()->exists()) {
+        if ($this->occupancy->hasLeaseHistory($unit->id)) {
             return back()->withErrors(['unit' => 'This unit has lease history and cannot be deleted.']);
         }
 

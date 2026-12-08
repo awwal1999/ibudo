@@ -45,6 +45,7 @@ export type LeaseRow = {
     period_label: string;
     rent: Money;
     status: 'upcoming' | 'active' | 'ended';
+    status_label: string;
     can_end: boolean;
 };
 

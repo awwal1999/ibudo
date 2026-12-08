@@ -4,6 +4,7 @@ namespace App\Modules\Portfolio\Http\Controllers;
 
 use App\Http\Controllers\Controller;
 use App\Modules\Portfolio\Access\CurrentLandlord;
+use App\Modules\Portfolio\Contracts\UnitOccupancy;
 use App\Modules\Portfolio\Enums\PropertyType;
 use App\Modules\Portfolio\Http\Requests\PropertyRequest;
 use App\Modules\Portfolio\Models\Property;
@@ -17,7 +18,10 @@ use Throwable;
 
 class PropertyController extends Controller
 {
-    public function __construct(private readonly CurrentLandlord $current) {}
+    public function __construct(
+        private readonly CurrentLandlord $current,
+        private readonly UnitOccupancy $occupancy,
+    ) {}
 
     public function index(): Response
     {
@@ -63,9 +67,12 @@ class PropertyController extends Controller
     {
         Gate::authorize('view', $property);
 
+        $units = $property->units()->orderBy('label')->get();
+        $occupants = $this->occupancy->occupants($units->map(fn (Unit $unit) => $unit->id)->all());
+
         return Inertia::render('properties/show', [
             'property' => $this->detail($property),
-            'units' => $property->units()->with('activeLease.tenant')->orderBy('label')->get()->map(fn (Unit $unit) => $this->unitRow($unit)),
+            'units' => $units->map(fn (Unit $unit) => $this->unitRow($unit, $occupants)),
         ]);
     }
 
@@ -128,15 +135,16 @@ class PropertyController extends Controller
     }
 
     /**
+     * @param  array<int, string>  $occupants
      * @return array{id: int, label: string, occupied: bool, tenant_name: string|null}
      */
-    private function unitRow(Unit $unit): array
+    private function unitRow(Unit $unit, array $occupants): array
     {
         return [
             'id' => $unit->id,
             'label' => $unit->label,
-            'occupied' => $unit->activeLease !== null,
-            'tenant_name' => $unit->activeLease?->tenant->name,
+            'occupied' => array_key_exists($unit->id, $occupants),
+            'tenant_name' => $occupants[$unit->id] ?? null,
         ];
     }
 }

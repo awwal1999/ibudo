@@ -4,6 +4,7 @@ namespace Tests\Feature\Portfolio;
 
 use App\Modules\Portfolio\Models\Property;
 use App\Modules\Portfolio\Models\Unit;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\Concerns\CreatesLandlords;
 use Tests\TestCase;
@@ -83,5 +84,30 @@ class UnitTest extends TestCase
             ->put(route('units.update', $foreignUnit), ['label' => 'Flat 2'])
             ->assertForbidden()
             ->assertSessionHasNoErrors();
+    }
+
+    public function test_unit_label_uniqueness_ignores_case(): void
+    {
+        $landlord = $this->createLandlord();
+        $property = Property::factory()->for($landlord)->create();
+        $unit = Unit::factory()->for($property)->create(['label' => 'Flat 1']);
+        Unit::factory()->for($property)->create(['label' => 'Flat 2']);
+
+        $this->actingAs($landlord->owner)->post(route('properties.units.store', $property), ['label' => 'FLAT 1'])
+            ->assertSessionHasErrors(['label' => 'This property already has a unit with that label.']);
+        $this->actingAs($landlord->owner)->put(route('units.update', $unit), ['label' => 'flat 2'])
+            ->assertSessionHasErrors('label');
+        $this->actingAs($landlord->owner)->put(route('units.update', $unit), ['label' => 'FLAT 1'])
+            ->assertSessionHasNoErrors();
+        $this->assertSame('FLAT 1', $unit->fresh()?->label);
+    }
+
+    public function test_database_rejects_case_insensitive_duplicate_labels(): void
+    {
+        $unit = Unit::factory()->create(['label' => 'Flat 1']);
+
+        $this->expectException(QueryException::class);
+
+        Unit::factory()->for($unit->property)->create(['label' => 'flat 1']);
     }
 }

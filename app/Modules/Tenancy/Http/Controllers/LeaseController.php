@@ -4,6 +4,7 @@ namespace App\Modules\Tenancy\Http\Controllers;
 
 use App\Http\Controllers\Controller;
 use App\Modules\Portfolio\Access\CurrentLandlord;
+use App\Modules\Portfolio\Contracts\UnitOccupancy;
 use App\Modules\Portfolio\Models\Unit;
 use App\Modules\Tenancy\Actions\CreateLease;
 use App\Modules\Tenancy\Actions\EndLease;
@@ -25,23 +26,24 @@ class LeaseController extends Controller
 {
     public function __construct(private readonly CurrentLandlord $current) {}
 
-    public function create(Request $request): Response
+    public function create(Request $request, UnitOccupancy $occupancy): Response
     {
         Gate::authorize('create', Lease::class);
 
         $landlordId = $this->current->get()->id;
 
-        $units = Unit::query()
+        $unitModels = Unit::query()
             ->where('landlord_id', $landlordId)
-            ->with(['property', 'activeLease'])
+            ->with('property')
             ->get()
             ->sortBy(fn (Unit $unit) => $unit->property->name.' '.$unit->label)
-            ->values()
-            ->map(fn (Unit $unit) => [
-                'id' => $unit->id,
-                'label' => $unit->property->name.' · '.$unit->label,
-                'occupied' => $unit->activeLease !== null,
-            ]);
+            ->values();
+        $occupants = $occupancy->occupants($unitModels->map(fn (Unit $unit) => $unit->id)->all());
+        $units = $unitModels->map(fn (Unit $unit) => [
+            'id' => $unit->id,
+            'label' => $unit->property->name.' · '.$unit->label,
+            'occupied' => array_key_exists($unit->id, $occupants),
+        ]);
 
         $tenants = Tenant::query()
             ->where('landlord_id', $landlordId)

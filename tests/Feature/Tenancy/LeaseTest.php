@@ -245,6 +245,7 @@ class LeaseTest extends TestCase
                 ->has('leases', 1)
                 ->where('leases.0.unit_label', $unit->label)
                 ->where('leases.0.status', 'active')
+                ->where('leases.0.status_label', 'Active')
                 ->where('leases.0.rent.amount', 120000000));
     }
 }

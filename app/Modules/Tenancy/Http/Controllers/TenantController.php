@@ -76,6 +76,7 @@ class TenantController extends Controller
                     'period_label' => $lease->period->label(),
                     'rent' => $lease->rent,
                     'status' => $lease->status->value,
+                    'status_label' => $lease->status->label(),
                     'can_end' => $lease->status !== LeaseStatus::Ended,
                 ]),
         ]);

@@ -98,7 +98,7 @@ export default function TenantsShow({ tenant, leases }: Props) {
                                                     statusVariant[lease.status]
                                                 }
                                             >
-                                                {lease.status}
+                                                {lease.status_label}
                                             </Badge>
                                         </td>
                                         <td className="py-2 text-right">
