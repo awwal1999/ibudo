@@ -5,7 +5,7 @@ namespace App\Modules\Payments\Http\Controllers;
 use App\Http\Controllers\Controller;
 use App\Modules\Billing\Models\ChargeTemplate;
 use App\Modules\Billing\Models\Invoice;
-use App\Modules\Payments\Enums\PaymentStatus;
+use App\Modules\Payments\Actions\CancelLease;
 use App\Modules\Payments\Models\Payment;
 use App\Modules\Payments\Presenters\AccountRows;
 use App\Modules\Payments\Queries\LeaseAccountSummary;
@@ -25,10 +25,7 @@ class LeaseAccountController extends Controller
         $canManageCharges = Gate::allows('create', [ChargeTemplate::class, $lease]);
         $canRecord = Gate::allows('create', [Payment::class, $lease]);
         $canViewPayments = Gate::allows('viewAny', Payment::class);
-        $canCancel = Gate::allows('cancel', $lease)
-            && ! $lease->isCancelled()
-            && BusinessDate::today()->toDateString() <= $lease->firstPeriodEnd()->toDateString()
-            && ! Payment::query()->where('lease_id', $lease->id)->where('status', PaymentStatus::Succeeded->value)->exists();
+        $canCancel = Gate::allows('cancel', $lease) && CancelLease::refusal($lease) === null;
 
         return Inertia::render('leases/show', [
             'lease' => [

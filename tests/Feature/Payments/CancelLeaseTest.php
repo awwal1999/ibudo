@@ -35,6 +35,8 @@ class CancelLeaseTest extends TestCase
 {
     use AssertsLedgerInvariants, CreatesLandlords, CreatesManagers, RefreshDatabase;
 
+    private const OUTSIDE_WINDOW = 'Only a lease that has not started, is still in its first rent period or was added in the last 7 days can be cancelled.';
+
     private Landlord $landlord;
 
     private Unit $unit;
@@ -156,13 +158,14 @@ class CancelLeaseTest extends TestCase
         ]);
         $pastFirstPeriod = Lease::factory()->for(Unit::factory()->for(Property::factory()->for($this->landlord)))->create([
             'starts_on' => '2026-11-01', 'ends_on' => '2027-10-31', 'period' => LeasePeriod::Monthly,
+            'created_at' => '2026-11-01 09:00:00',
         ]);
         $owner = $this->landlord->owner;
 
         $this->actingAs($owner)->get(route('leases.show', $pastFirstPeriod))
             ->assertInertia(fn (AssertableInertia $page) => $page->where('can.cancel', false));
         $this->actingAs($owner)->post(route('leases.cancel', $pastFirstPeriod))
-            ->assertSessionHasErrors(['lease' => 'Only a lease that has not started or is still in its first rent period can be cancelled.']);
+            ->assertSessionHasErrors(['lease' => self::OUTSIDE_WINDOW]);
         $this->assertFalse($pastFirstPeriod->fresh()?->isCancelled());
 
         $this->actingAs($owner)->post(route('leases.cancel', $inFirstPeriod))->assertSessionHasNoErrors();
@@ -211,5 +214,49 @@ class CancelLeaseTest extends TestCase
             ->assertInertia(fn (AssertableInertia $page) => $page
                 ->where('home.cancelled', true)
                 ->where('home.status_label', 'Cancelled'));
+    }
+
+    public function test_a_backdated_lease_added_today_can_be_cancelled(): void
+    {
+        $lease = $this->createBackdatedLease();
+        $this->assertSame(2, Invoice::query()->where('lease_id', $lease->id)->count());
+
+        $this->actingAs($this->landlord->owner)->get(route('leases.show', $lease))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('can.cancel', true));
+        $this->actingAs($this->landlord->owner)->post(route('leases.cancel', $lease))->assertSessionHasNoErrors();
+
+        $this->assertTrue($lease->fresh()?->isCancelled());
+        $this->assertSame(0, Invoice::query()->where('lease_id', $lease->id)->where('status', '!=', InvoiceStatus::Void->value)->count());
+        $this->assertLeaseLedgerMatchesInvoices($lease);
+    }
+
+    public function test_a_backdated_lease_can_be_cancelled_for_7_days_after_it_was_added(): void
+    {
+        $lease = $this->createBackdatedLease();
+
+        // Added 2027-01-15 Lagos time; the last day to cancel is 2027-01-22.
+        $this->travelTo(Carbon::parse('2027-01-22 23:30:00', 'Africa/Lagos'));
+        $this->actingAs($this->landlord->owner)->get(route('leases.show', $lease))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('can.cancel', true));
+
+        $this->travelTo(Carbon::parse('2027-01-23 00:30:00', 'Africa/Lagos'));
+        $this->actingAs($this->landlord->owner)->get(route('leases.show', $lease))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('can.cancel', false));
+        $this->actingAs($this->landlord->owner)->post(route('leases.cancel', $lease))
+            ->assertSessionHasErrors(['lease' => self::OUTSIDE_WINDOW]);
+        $this->assertFalse($lease->fresh()?->isCancelled());
+    }
+
+    /**
+     * An annual lease that started two years ago, onboarded today with billing from the current period.
+     */
+    private function createBackdatedLease(): Lease
+    {
+        $this->actingAs($this->landlord->owner)->post(route('leases.store'), [
+            'unit_id' => $this->unit->id, 'tenant_id' => $this->tenant->id, 'starts_on' => '2025-02-01',
+            'ends_on' => '2028-01-31', 'period' => 'annual', 'rent' => '1,000,000', 'billing_start' => 'current_period',
+        ])->assertSessionHasNoErrors();
+
+        return Lease::query()->where('unit_id', $this->unit->id)->latest('id')->firstOrFail();
     }
 }
