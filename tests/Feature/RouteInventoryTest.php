@@ -106,6 +106,9 @@ class RouteInventoryTest extends TestCase
             'charge-templates.destroy' => $landlordStack,
             'invoices.store' => $landlordStack,
             'invoices.mark-void' => $landlordStack,
+            'payments.store' => [...$landlordStack, 'throttle:30,1'],
+            'payments.reverse' => $landlordStack,
+            'payments.proof' => $landlordStack,
         ];
 
         foreach ($expected as $name => $middleware) {
