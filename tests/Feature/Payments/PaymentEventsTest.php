@@ -92,6 +92,13 @@ class PaymentEventsTest extends TestCase
         ], $this->events());
     }
 
+    public function test_a_payment_dated_exactly_on_the_due_date_is_on_time(): void
+    {
+        $this->pay(10_000_000, $this->january->due_on->toDateString());
+
+        $this->assertSame([['on_time', $this->january->id, 10_000_000, 0]], $this->events());
+    }
+
     public function test_a_share_that_leaves_the_invoice_unpaid_is_partial(): void
     {
         $this->pay(4_000_000, '2027-01-05');

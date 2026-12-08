@@ -45,18 +45,22 @@ class LedgerInvariantTest extends TestCase
     private Randomizer $rng;
 
     /**
-     * @return array<string, array{int}>
+     * The second value says whether the lease must end mid-run for that seed (the daily sync ends it once its
+     * last day passes), so the arrears-after-end scenario cannot silently drop out of the suite.
+     *
+     * @return array<string, array{int, bool}>
      */
     public static function seeds(): array
     {
-        return ['seed 20261209' => [20261209], 'seed 8' => [8], 'seed 424242' => [424242]];
+        return ['seed 20261209' => [20261209, true], 'seed 8' => [8, true], 'seed 424242' => [424242, false]];
     }
 
     /**
      * If a coverage count at the end fails for a seed, change the seed. Never weaken the invariant assertions.
+     * Seeds 20261209 and 8 end the lease mid-run (asserted below); 424242 runs to the end of the loop active.
      */
     #[DataProvider('seeds')]
-    public function test_random_operations_keep_the_ledger_and_invoices_consistent(int $seed): void
+    public function test_random_operations_keep_the_ledger_and_invoices_consistent(int $seed, bool $leaseEnds): void
     {
         Exceptions::fake();
         $this->rng = new Randomizer(new Mt19937($seed));
@@ -143,6 +147,7 @@ class LedgerInvariantTest extends TestCase
         $this->assertGreaterThan(0, InvoiceLine::query()->where('type', 'late_fee')->count());
         $this->assertGreaterThan(0, $waivers);
         $this->assertGreaterThan(0, TenantPaymentEvent::query()->where('kind', 'overdue')->count());
+        $this->assertSame($leaseEnds, $lease->fresh()->status === LeaseStatus::Ended);
 
         // Unwind everything: reverse every payment, then void every invoice (now all unpaid). The receivable
         // must return to exactly zero, no payment event may stay live, and every invariant must still hold.
