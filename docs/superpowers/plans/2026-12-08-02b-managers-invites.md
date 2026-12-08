@@ -26,7 +26,7 @@ Spec: `docs/superpowers/specs/2026-12-07-mvp-core-collections-design.md` (sectio
 - Only `manager` and `tenant` roles can be invited (`InviteService::create` and `AcceptInvite` both check `Role::isInvitable()`).
 - Tenant invites are superseded per tenant record (any phone); correcting a tenant's phone revokes its open invites, and acceptance requires the tenant's current phone to equal the invite phone.
 - `tenants.view` gates every tenant-facing manager power: granting `tenants.create`, `tenants.edit` or `leases.manage` requires `tenants.view`; lease creation needs `tenants.view` + `leases.manage`; occupant names on property pages need `tenants.view`.
-- The shared `landlord` Inertia prop is sent only on routes carrying `landlord.context` and on `dashboard`.
+- The shared `landlord` Inertia prop is sent only on routes carrying `landlord.context` and on `dashboard`, plus an always-on read-only `nav` prop for landlord/manager active roles.
 - SMS only via SmsProvider; tests use FakeSmsProvider.
 - Money/phone/business-date conventions from 2a unchanged: integer kobo + ISO currency via `Money`; phones E.164 via `PhoneNumber::normalize()` (default `NG`); "today" via `BusinessDate::today()` (`Africa/Lagos`).
 - Landlord routes: `['web', 'auth', 'phone.verified', 'active.role:landlord,manager', 'landlord.context']` (`PortfolioServiceProvider::LANDLORD_MIDDLEWARE`).
