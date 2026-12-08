@@ -120,6 +120,12 @@ Manager permission keys (initial): `tenants.view`, `tenants.create`, `tenants.ed
 - Tenant: only own tenant records/leases/invoices/payments (via linked `user_id`).
 - Staff: by staff role; all writes audited.
 
+### Implementation notes (Phase 2a)
+- Unit occupancy is derived from the active lease rather than a stored `units.status`.
+- `units` and `leases` carry a denormalized `landlord_id` (with composite and single-column indexes for landlord scoping).
+- Lease late-fee columns (`late_fee_*`) are deferred to Phase 3.
+- Landlord scoping uses explicit `landlord_id` filters plus policies; a central visibility scope is planned for 2b.
+
 ## 5. Key flows
 
 ### 5.1 Landlord onboarding
