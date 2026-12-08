@@ -3,11 +3,13 @@
 namespace App\Models;
 
 use App\Modules\Identity\Enums\Role;
+use App\Modules\Portfolio\Models\Landlord;
 use Database\Factories\UserFactory;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Illuminate\Support\Carbon;
@@ -36,6 +38,14 @@ class User extends Authenticatable
 {
     /** @use HasFactory<UserFactory> */
     use HasFactory, HasRoles, Notifiable, TwoFactorAuthenticatable;
+
+    /**
+     * @return HasOne<Landlord, $this>
+     */
+    public function landlord(): HasOne
+    {
+        return $this->hasOne(Landlord::class, 'owner_user_id');
+    }
 
     public function activeRole(): ?Role
     {

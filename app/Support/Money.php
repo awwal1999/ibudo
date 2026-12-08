@@ -3,8 +3,9 @@
 namespace App\Support;
 
 use InvalidArgumentException;
+use JsonSerializable;
 
-final readonly class Money
+final readonly class Money implements JsonSerializable
 {
     private function __construct(
         public int $amount,
@@ -70,6 +71,46 @@ final readonly class Money
         $this->assertSameCurrency($other);
 
         return $this->amount > $other->amount;
+    }
+
+    /**
+     * Parse a user-typed decimal amount for a two-decimal currency (e.g. "1,200,000.50").
+     */
+    public static function fromDecimal(string $value, string $currency): self
+    {
+        $trimmed = trim($value);
+
+        if (preg_match('/^(\d{1,3}(?:,\d{3})+|\d{1,15})(?:\.(\d{1,2}))?\z/', $trimmed, $matches) !== 1) {
+            throw new InvalidArgumentException("Invalid amount [{$value}].");
+        }
+
+        $integer = str_replace(',', '', $matches[1]);
+
+        if (strlen($integer) > 15) {
+            throw new InvalidArgumentException("Invalid amount [{$value}].");
+        }
+
+        $minor = ((int) $integer) * 100 + (int) str_pad($matches[2] ?? '', 2, '0');
+
+        return self::of($minor, $currency);
+    }
+
+    public function toDecimalString(): string
+    {
+        $absolute = abs($this->amount);
+
+        return ($this->amount < 0 ? '-' : '')
+            .intdiv($absolute, 100)
+            .'.'
+            .str_pad((string) ($absolute % 100), 2, '0', STR_PAD_LEFT);
+    }
+
+    /**
+     * @return array{amount: int, currency: string}
+     */
+    public function jsonSerialize(): array
+    {
+        return ['amount' => $this->amount, 'currency' => $this->currency];
     }
 
     private function assertSameCurrency(Money $other): void

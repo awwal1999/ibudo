@@ -1,0 +1,51 @@
+export type Option = { value: string; label: string };
+
+export type PropertySummary = {
+    id: number;
+    name: string;
+    address: string;
+    type_label: string;
+    units_count: number;
+};
+
+export type PropertyDetail = {
+    id: number;
+    name: string;
+    address: string;
+    type: string;
+    type_label: string;
+};
+
+export type UnitRow = {
+    id: number;
+    label: string;
+    occupied: boolean;
+    tenant_name: string | null;
+};
+
+export type TenantSummary = {
+    id: number;
+    name: string;
+    phone: string;
+    has_account: boolean;
+};
+
+export type TenantDetail = TenantSummary & {
+    email: string | null;
+};
+
+export type Money = { amount: number; currency: string };
+
+export type LeaseRow = {
+    id: number;
+    unit_label: string;
+    property_name: string;
+    starts_on: string;
+    ends_on: string;
+    period_label: string;
+    rent: Money;
+    status: 'upcoming' | 'active' | 'ended';
+    can_end: boolean;
+};
+
+export type SelectOption = { id: number; label: string };

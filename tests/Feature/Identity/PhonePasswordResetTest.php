@@ -7,6 +7,7 @@ use App\Modules\Identity\Otp\OtpService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Inertia\Testing\AssertableInertia;
 use Tests\TestCase;
 
 class PhonePasswordResetTest extends TestCase
@@ -202,5 +203,15 @@ class PhonePasswordResetTest extends TestCase
             'password' => $password,
             'password_confirmation' => $password,
         ];
+    }
+
+    public function test_reset_page_shows_masked_phone(): void
+    {
+        $this->post(route('password.email'), ['phone' => '08031234567']);
+
+        $this->get(route('password.reset'))
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->component('auth/reset-password')
+                ->where('maskedPhone', '+234803****567'));
     }
 }

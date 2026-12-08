@@ -27,3 +27,8 @@ export type TwoFactorSetupData = {
 export type TwoFactorSecretKey = {
     secretKey: string;
 };
+
+export type LandlordContext = {
+    id: number;
+    display_name: string;
+};

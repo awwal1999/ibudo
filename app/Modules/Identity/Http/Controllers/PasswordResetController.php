@@ -54,13 +54,18 @@ class PasswordResetController extends Controller
 
     public function edit(Request $request): Response|RedirectResponse
     {
-        if (! is_string($request->session()->get('password_reset_phone'))) {
+        $phone = $request->session()->get('password_reset_phone');
+
+        if (! is_string($phone)) {
             return redirect()->route('password.request');
         }
+
+        $phone = PhoneNumber::normalize($phone) ?? $phone;
 
         return Inertia::render('auth/reset-password', [
             'status' => $request->session()->get('status'),
             'passwordRules' => Password::defaults()->toPasswordRulesString(),
+            'maskedPhone' => PhoneNumber::mask($phone),
         ]);
     }
 

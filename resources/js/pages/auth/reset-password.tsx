@@ -10,9 +10,14 @@ import { update } from '@/routes/password';
 type Props = {
     status?: string;
     passwordRules: string;
+    maskedPhone: string;
 };
 
-export default function ResetPassword({ status, passwordRules }: Props) {
+export default function ResetPassword({
+    status,
+    passwordRules,
+    maskedPhone,
+}: Props) {
     return (
         <>
             <Head title="Reset password" />
@@ -22,6 +27,10 @@ export default function ResetPassword({ status, passwordRules }: Props) {
                     {status}
                 </div>
             )}
+
+            <p className="mb-4 text-center text-sm text-muted-foreground">
+                Code sent to {maskedPhone}
+            </p>
 
             <Form
                 {...update.form()}

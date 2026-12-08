@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Modules\Portfolio\Access\CurrentLandlord;
 use Illuminate\Http\Request;
 use Inertia\Middleware;
 
@@ -43,6 +44,13 @@ class HandleInertiaRequests extends Middleware
                 'roles' => fn () => $request->user()?->getRoleNames()->values()->all() ?? [],
                 'activeRole' => fn () => $request->user()?->activeRole()?->value,
             ],
+            'landlord' => function () {
+                $current = app(CurrentLandlord::class);
+
+                return $current->isResolved()
+                    ? ['id' => $current->get()->id, 'display_name' => $current->get()->display_name]
+                    : null;
+            },
             'sidebarOpen' => ! $request->hasCookie('sidebar_state') || $request->cookie('sidebar_state') === 'true',
         ];
     }
