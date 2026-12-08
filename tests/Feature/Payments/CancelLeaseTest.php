@@ -22,6 +22,7 @@ use App\Support\Money;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Inertia\Testing\AssertableInertia;
 use Tests\Concerns\AssertsLedgerInvariants;
@@ -116,6 +117,21 @@ class CancelLeaseTest extends TestCase
         $this->actingAs($owner)->post(route('leases.cancel', $lease))->assertSessionHasNoErrors();
         $this->assertTrue($lease->fresh()?->isCancelled());
         $this->assertLeaseLedgerMatchesInvoices($lease);
+    }
+
+    public function test_an_unvoidable_invoice_is_a_form_error_and_nothing_changes(): void
+    {
+        $lease = $this->createLease();
+        $invoice = Invoice::query()->where('lease_id', $lease->id)->firstOrFail();
+        // Unreachable through the app (paid_amount without a succeeded payment); forced to cover the guard.
+        DB::table('invoices')->where('id', $invoice->id)->update(['paid_amount' => 1, 'status' => 'partially_paid']);
+
+        $this->actingAs($this->landlord->owner)->post(route('leases.cancel', $lease))
+            ->assertSessionHasErrors(['lease' => 'Only invoices with no payments applied can be voided. Reverse the payments first.']);
+
+        $this->assertFalse($lease->fresh()?->isCancelled());
+        $this->assertSame(InvoiceStatus::PartiallyPaid, $invoice->fresh()?->status);
+        $this->assertSame(0, AuditLog::query()->where('action', 'lease.cancelled')->count());
     }
 
     public function test_only_upcoming_leases_or_leases_in_their_first_period_can_be_cancelled(): void

@@ -5,6 +5,7 @@ namespace App\Modules\Payments\Http\Controllers;
 use App\Http\Controllers\Controller;
 use App\Models\User;
 use App\Modules\Admin\Audit\AuditLogger;
+use App\Modules\Billing\Exceptions\InvoiceNotVoidableException;
 use App\Modules\Payments\Actions\CancelLease;
 use App\Modules\Payments\Exceptions\LeaseNotCancellableException;
 use App\Modules\Tenancy\Models\Lease;
@@ -27,7 +28,7 @@ class LeaseCancellationController extends Controller
 
         try {
             $voided = $cancelLease->handle($lease, $user);
-        } catch (LeaseNotCancellableException $e) {
+        } catch (LeaseNotCancellableException|InvoiceNotVoidableException $e) {
             return back()->withErrors(['lease' => $e->getMessage()]);
         }
 
