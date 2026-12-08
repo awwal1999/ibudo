@@ -82,10 +82,10 @@ class ManagerManagementTest extends TestCase
             ->assertSessionHasErrors(['property_ids' => 'Choose at least one property.']);
         $this->actingAs($owner)->post(route('managers.store'), $this->invitePayload(['scope' => 'selected', 'property_ids' => [$foreign->id]]))
             ->assertSessionHasErrors('property_ids.0');
-        $this->actingAs($owner)->post(route('managers.store'), $this->invitePayload(['permissions' => ['payments.view']]))
+        $this->actingAs($owner)->post(route('managers.store'), $this->invitePayload(['permissions' => ['reports.view']]))
             ->assertSessionHasErrors('permissions.0');
         $this->actingAs($owner)->post(route('managers.store'), $this->invitePayload(['permissions' => ['leases.manage']]))
-            ->assertSessionHasErrors(['permissions' => 'Tenant and lease actions need "View tenants".']);
+            ->assertSessionHasErrors(['permissions' => 'Tenant, lease, charge and payment actions need "View tenants".']);
         $this->actingAs($owner)->post(route('managers.store'), $this->invitePayload(['phone' => '12345']))
             ->assertSessionHasErrors('phone');
         $this->actingAs($owner)->post(route('managers.store'), $this->invitePayload(['phone' => $owner->phone]))
@@ -263,7 +263,7 @@ class ManagerManagementTest extends TestCase
     {
         $landlord = $this->createLandlord();
         $assignment = $this->createManager($landlord);
-        $assignment->forceFill(['permissions' => ['tenants.view', 'payments.view', 'bogus', 'leases.manage']])->save();
+        $assignment->forceFill(['permissions' => ['tenants.view', 'reports.view', 'bogus', 'leases.manage']])->save();
 
         $this->assertSame(
             [LandlordPermission::TenantsView, LandlordPermission::LeasesManage],
@@ -284,7 +284,7 @@ class ManagerManagementTest extends TestCase
             ->assertSessionHasErrors('permissions.1');
         foreach (['tenants.create', 'tenants.edit', 'leases.manage'] as $dependent) {
             $this->actingAs($owner)->put(route('managers.update', $assignment), ['scope' => 'all', 'permissions' => [$dependent]])
-                ->assertSessionHasErrors(['permissions' => 'Tenant and lease actions need "View tenants".']);
+                ->assertSessionHasErrors(['permissions' => 'Tenant, lease, charge and payment actions need "View tenants".']);
         }
 
         $this->assertSame(['tenants.view'], $assignment->fresh()?->permissions);
@@ -302,7 +302,7 @@ class ManagerManagementTest extends TestCase
             'inviter_user_id' => $landlord->owner_user_id,
             'phone' => self::PHONE,
             'token_hash' => Invite::hashToken('tampered-payload-token'),
-            'payload' => ['scope' => 'selected', 'property_ids' => [$foreign->id, $own->id], 'permissions' => ['tenants.view', 'payments.view', 'bogus']],
+            'payload' => ['scope' => 'selected', 'property_ids' => [$foreign->id, $own->id], 'permissions' => ['tenants.view', 'reports.view', 'bogus']],
         ]);
 
         app(AcceptInvite::class)->handle($invite, 'tampered-payload-token', $user);
@@ -475,5 +475,22 @@ class ManagerManagementTest extends TestCase
         app(AcceptInvite::class)->handle($invite, 'fresh-token', $user);
 
         $this->assertEmpty(AuditLog::query()->where('action', 'manager.assigned')->firstOrFail()->before);
+    }
+
+    public function test_money_permissions_are_assignable_and_need_tenants_view(): void
+    {
+        $landlord = $this->createLandlord();
+        $assignment = $this->createManager($landlord);
+
+        foreach (['charges.manage', 'payments.view', 'payments.record_offline'] as $dependent) {
+            $this->actingAs($landlord->owner)->put(route('managers.update', $assignment), ['scope' => 'all', 'permissions' => [$dependent]])
+                ->assertSessionHasErrors(['permissions' => 'Tenant, lease, charge and payment actions need "View tenants".']);
+        }
+
+        $granted = ['tenants.view', 'charges.manage', 'payments.view', 'payments.record_offline'];
+        $this->actingAs($landlord->owner)->put(route('managers.update', $assignment), ['scope' => 'all', 'permissions' => $granted])
+            ->assertSessionHasNoErrors();
+
+        $this->assertEqualsCanonicalizing($granted, $assignment->fresh()?->permissions);
     }
 }

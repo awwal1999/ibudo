@@ -28,6 +28,25 @@ final class LeaseUnitOccupancy implements UnitOccupancy
         return $occupants;
     }
 
+    public function activeLeaseIds(array $unitIds): array
+    {
+        if ($unitIds === []) {
+            return [];
+        }
+
+        $ids = [];
+
+        Lease::query()
+            ->whereIn('unit_id', array_values($unitIds))
+            ->where('status', LeaseStatus::Active->value)
+            ->get(['id', 'unit_id'])
+            ->each(function (Lease $lease) use (&$ids): void {
+                $ids[$lease->unit_id] = $lease->id;
+            });
+
+        return $ids;
+    }
+
     public function hasLeaseHistory(int $unitId): bool
     {
         return Lease::query()->where('unit_id', $unitId)->exists();

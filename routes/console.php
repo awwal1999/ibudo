@@ -12,3 +12,9 @@ Schedule::command('leases:sync-statuses')
     ->dailyAt('00:05')
     ->timezone((string) config('ibudo.timezone'))
     ->withoutOverlapping();
+
+// After leases:sync-statuses so newly active leases are billed the same night.
+Schedule::command('invoices:generate')
+    ->dailyAt('00:10')
+    ->timezone((string) config('ibudo.timezone'))
+    ->withoutOverlapping();

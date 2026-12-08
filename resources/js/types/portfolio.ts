@@ -21,6 +21,7 @@ export type UnitRow = {
     label: string;
     occupied: boolean;
     tenant_name: string | null;
+    lease_id: number | null;
 };
 
 export type TenantSummary = {
@@ -42,11 +43,16 @@ export type LeaseRow = {
     property_name: string;
     starts_on: string;
     ends_on: string;
+    terminated_on: string | null;
+    cancelled: boolean;
+    default_last_day: string;
+    min_last_day: string;
     period_label: string;
     rent: Money;
     status: 'upcoming' | 'active' | 'ended';
     status_label: string;
     can_end: boolean;
+    can_change_last_day: boolean;
     can_manage: boolean;
 };
 
@@ -59,6 +65,7 @@ export type TenantInvite = {
 };
 
 export type Home = {
+    cancelled: boolean;
     lease_id: number;
     landlord_name: string;
     property_name: string;

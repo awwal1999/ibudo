@@ -7,6 +7,12 @@ use JsonSerializable;
 
 final readonly class Money implements JsonSerializable
 {
+    /** Most integer naira digits a user may type (₦999,999,999,999.99). */
+    public const MAX_INPUT_INTEGER_DIGITS = 12;
+
+    /** Largest typed amount in minor units. */
+    public const MAX_INPUT_AMOUNT = 99_999_999_999_999;
+
     private function __construct(
         public int $amount,
         public string $currency,
@@ -74,7 +80,8 @@ final readonly class Money implements JsonSerializable
     }
 
     /**
-     * Parse a user-typed decimal amount for a two-decimal currency (e.g. "1,200,000.50").
+     * Parse a user-typed decimal amount for a two-decimal currency (e.g. "1,200,000.50"), capped at
+     * MAX_INPUT_AMOUNT so sums stay far below JS 2^53 and int64 overflow.
      */
     public static function fromDecimal(string $value, string $currency): self
     {
@@ -86,8 +93,8 @@ final readonly class Money implements JsonSerializable
 
         $integer = str_replace(',', '', $matches[1]);
 
-        if (strlen($integer) > 15) {
-            throw new InvalidArgumentException("Invalid amount [{$value}].");
+        if (strlen($integer) > self::MAX_INPUT_INTEGER_DIGITS) {
+            throw new InvalidArgumentException("Amount [{$value}] exceeds the maximum.");
         }
 
         $minor = ((int) $integer) * 100 + (int) str_pad($matches[2] ?? '', 2, '0');
@@ -97,12 +104,12 @@ final readonly class Money implements JsonSerializable
 
     public function toDecimalString(): string
     {
-        $absolute = abs($this->amount);
+        // Work on the non-positive side so PHP_INT_MIN never overflows abs().
+        $nonPositive = $this->amount < 0 ? $this->amount : -$this->amount;
+        $major = ltrim((string) intdiv($nonPositive, 100), '-');
+        $minor = str_pad((string) -($nonPositive % 100), 2, '0', STR_PAD_LEFT);
 
-        return ($this->amount < 0 ? '-' : '')
-            .intdiv($absolute, 100)
-            .'.'
-            .str_pad((string) ($absolute % 100), 2, '0', STR_PAD_LEFT);
+        return ($this->amount < 0 ? '-' : '').$major.'.'.$minor;
     }
 
     /**

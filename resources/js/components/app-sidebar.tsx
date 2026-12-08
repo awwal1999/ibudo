@@ -1,5 +1,12 @@
 import { Link, usePage } from '@inertiajs/react';
-import { Building2, House, LayoutGrid, UserCog, Users } from 'lucide-react';
+import {
+    Building2,
+    House,
+    LayoutGrid,
+    UserCog,
+    Users,
+    Wallet,
+} from 'lucide-react';
 import AppLogo from '@/components/app-logo';
 import { LandlordSwitcher } from '@/components/landlord-switcher';
 import { NavMain } from '@/components/nav-main';
@@ -15,6 +22,7 @@ import {
 } from '@/components/ui/sidebar';
 import { dashboard } from '@/routes';
 import { index as managersIndex } from '@/routes/managers';
+import { index as paymentsIndex } from '@/routes/payments';
 import { index as propertiesIndex } from '@/routes/properties';
 import { homes as myHomes } from '@/routes/tenant';
 import { index as tenantsIndex } from '@/routes/tenants';
@@ -52,6 +60,18 @@ export function AppSidebar() {
                 title: 'Tenants',
                 href: tenantsIndex(),
                 icon: Users,
+            });
+        }
+
+        if (
+            isOwner ||
+            (permissions.includes('tenants.view') &&
+                permissions.includes('payments.view'))
+        ) {
+            mainNavItems.push({
+                title: 'Payments',
+                href: paymentsIndex(),
+                icon: Wallet,
             });
         }
 

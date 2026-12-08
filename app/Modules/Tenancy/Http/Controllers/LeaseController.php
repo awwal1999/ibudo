@@ -12,11 +12,17 @@ use App\Modules\Portfolio\Contracts\UnitOccupancy;
 use App\Modules\Portfolio\Models\Unit;
 use App\Modules\Tenancy\Actions\CreateLease;
 use App\Modules\Tenancy\Actions\EndLease;
+use App\Modules\Tenancy\Enums\BillingStart;
 use App\Modules\Tenancy\Enums\LeasePeriod;
+use App\Modules\Tenancy\Enums\LeaseStatus;
+use App\Modules\Tenancy\Exceptions\BillingStartNotAllowedException;
 use App\Modules\Tenancy\Exceptions\LeaseOverlapException;
+use App\Modules\Tenancy\Exceptions\PeriodOutOfRangeException;
+use App\Modules\Tenancy\Http\Requests\EndLeaseRequest;
 use App\Modules\Tenancy\Http\Requests\LeaseRequest;
 use App\Modules\Tenancy\Models\Lease;
 use App\Modules\Tenancy\Models\Tenant;
+use App\Support\BusinessDate;
 use App\Support\Money;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\RedirectResponse;
@@ -63,6 +69,8 @@ class LeaseController extends Controller
             'units' => $units,
             'tenants' => $tenants,
             'periods' => LeasePeriod::options(),
+            'billingStarts' => BillingStart::options(),
+            'today' => BusinessDate::today()->toDateString(),
             'selectedUnitId' => $request->integer('unit_id') ?: null,
             'selectedTenantId' => $request->integer('tenant_id') ?: null,
         ]);
@@ -87,9 +95,14 @@ class LeaseController extends Controller
                 CarbonImmutable::parse($data['ends_on']),
                 LeasePeriod::from($data['period']),
                 Money::fromDecimal($data['rent'], $landlord->currency),
+                $request->enum('billing_start', BillingStart::class) ?? BillingStart::LeaseStart,
             );
         } catch (LeaseOverlapException $e) {
             return back()->withErrors(['starts_on' => $e->getMessage()])->withInput();
+        } catch (BillingStartNotAllowedException $e) {
+            return back()->withErrors(['billing_start' => $e->getMessage()])->withInput();
+        } catch (PeriodOutOfRangeException $e) {
+            return back()->withErrors(['ends_on' => $e->getMessage()])->withInput();
         }
 
         $this->audit->record($this->user($request), 'lease.created', $lease, after: [
@@ -97,31 +110,51 @@ class LeaseController extends Controller
             'tenant_id' => $tenant->id,
             'starts_on' => $lease->starts_on->toDateString(),
             'ends_on' => $lease->ends_on->toDateString(),
+            'billing_starts_on' => $lease->billing_starts_on->toDateString(),
             'period' => $lease->period->value,
             'rent_amount' => $lease->rent->amount,
             'currency' => $lease->rent->currency,
         ]);
 
-        Inertia::flash('toast', ['type' => 'success', 'message' => 'Lease created.']);
+        if ($lease->billing_starts_on->toDateString() > $lease->ends_on->toDateString()) {
+            Inertia::flash('toast', ['type' => 'info', 'message' => 'Lease added. Nothing left to bill on it.']);
+        } else {
+            Inertia::flash('toast', ['type' => 'success', 'message' => 'Lease created.']);
+        }
 
         return to_route('tenants.show', $tenant);
     }
 
-    public function end(Request $request, Lease $lease, EndLease $endLease): RedirectResponse
+    public function end(EndLeaseRequest $request, Lease $lease, EndLease $endLease): RedirectResponse
     {
         Gate::authorize('update', $lease);
 
-        $before = ['status' => $lease->status->value];
-
         try {
-            $endLease->handle($lease);
+            $change = $endLease->handle($lease, $request->lastDay());
+        } catch (LeaseOverlapException $e) {
+            return back()->withErrors(['lease' => $e->getMessage()]);
         } catch (LogicException $e) {
             return back()->withErrors(['lease' => $e->getMessage()]);
         }
 
-        $this->audit->record($this->user($request), 'lease.ended', $lease, $before, ['status' => $lease->status->value]);
+        if (! $change->changed()) {
+            Inertia::flash('toast', ['type' => 'info', 'message' => 'Nothing changed.']);
 
-        Inertia::flash('toast', ['type' => 'success', 'message' => 'Lease ended.']);
+            return back();
+        }
+
+        $after = ['status' => $change->statusAfter->value, 'terminated_on' => $change->lastDayAfter];
+        $before = $change->lastDayBefore === null
+            ? ['status' => $change->statusBefore->value]
+            : ['status' => $change->statusBefore->value, 'terminated_on' => $change->lastDayBefore];
+
+        $this->audit->record($this->user($request), $change->auditAction(), $lease, $before, $after);
+
+        Inertia::flash('toast', ['type' => 'success', 'message' => match (true) {
+            $change->lastDayAfter === null => 'Last day removed. The lease runs to its end date.',
+            $change->statusAfter === LeaseStatus::Ended => 'Lease ended.',
+            default => "Last day set. The lease ends after {$change->lastDayAfter}.",
+        }]);
 
         return back();
     }

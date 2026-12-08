@@ -4,7 +4,7 @@ import InputError from '@/components/input-error';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { create as createLease } from '@/routes/leases';
+import { create as createLease, show as showLease } from '@/routes/leases';
 import { edit, index } from '@/routes/properties';
 import { store as storeUnit } from '@/routes/properties/units';
 import { edit as editUnit } from '@/routes/units';
@@ -58,10 +58,23 @@ export default function PropertiesShow({ property, units, can }: Props) {
                                         </td>
                                         <td className="py-2">
                                             {unit.occupied ? (
-                                                <Badge>
-                                                    {unit.tenant_name ??
-                                                        'Occupied'}
-                                                </Badge>
+                                                unit.lease_id ? (
+                                                    <Link
+                                                        href={showLease(
+                                                            unit.lease_id,
+                                                        )}
+                                                    >
+                                                        <Badge>
+                                                            {unit.tenant_name ??
+                                                                'Occupied'}
+                                                        </Badge>
+                                                    </Link>
+                                                ) : (
+                                                    <Badge>
+                                                        {unit.tenant_name ??
+                                                            'Occupied'}
+                                                    </Badge>
+                                                )
                                             ) : can.create_lease ? (
                                                 <Link
                                                     href={createLease({

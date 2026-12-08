@@ -4,8 +4,10 @@ import Heading from '@/components/heading';
 import InputError from '@/components/input-error';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import { formatMoney } from '@/lib/money';
-import { create as createLease, end } from '@/routes/leases';
+import { create as createLease, end, show as showLease } from '@/routes/leases';
 import { edit, index } from '@/routes/tenants';
 import {
     destroy as destroyInvite,
@@ -137,7 +139,9 @@ export default function TenantsShow({ tenant, leases, invite, can }: Props) {
 
                 <section className="space-y-4">
                     <h2 className="text-lg font-semibold">Leases</h2>
-                    <InputError message={errors.lease} />
+                    <InputError
+                        message={errors.lease ?? errors.terminated_on}
+                    />
                     {leases.length === 0 ? (
                         <p className="text-sm text-muted-foreground">
                             No leases yet.
@@ -157,15 +161,30 @@ export default function TenantsShow({ tenant, leases, invite, can }: Props) {
                                 {leases.map((lease) => (
                                     <tr key={lease.id} className="border-b">
                                         <td className="py-2">
-                                            <div className="font-medium">
+                                            <Link
+                                                href={showLease(lease.id)}
+                                                className="font-medium hover:underline"
+                                            >
                                                 {lease.unit_label}
-                                            </div>
+                                            </Link>
                                             <div className="text-muted-foreground">
                                                 {lease.property_name}
                                             </div>
                                         </td>
                                         <td className="py-2">
                                             {lease.starts_on} to {lease.ends_on}
+                                            {lease.cancelled ? (
+                                                <div className="text-muted-foreground">
+                                                    Cancelled
+                                                </div>
+                                            ) : (
+                                                lease.terminated_on && (
+                                                    <div className="text-muted-foreground">
+                                                        Last day{' '}
+                                                        {lease.terminated_on}
+                                                    </div>
+                                                )
+                                            )}
                                         </td>
                                         <td className="py-2">
                                             {formatMoney(lease.rent)}
@@ -193,10 +212,95 @@ export default function TenantsShow({ tenant, leases, invite, can }: Props) {
                                                         triggerSize="sm"
                                                         variant="outline"
                                                         title="End this lease?"
-                                                        description={`Ends ${tenant.name}'s lease on ${lease.unit_label} (${lease.property_name}), scheduled to finish on ${lease.ends_on}. The unit becomes vacant today.`}
+                                                        description={`Ends ${tenant.name}'s lease on ${lease.unit_label} (${lease.property_name}). No new invoices for periods starting after the last day. Invoices already issued stay; void them on the lease page if needed.`}
                                                         confirmLabel="End lease"
                                                         testId={`end-lease-${lease.id}`}
-                                                    />
+                                                    >
+                                                        <div className="grid gap-2 py-2">
+                                                            <Label
+                                                                htmlFor={`terminated_on-${lease.id}`}
+                                                            >
+                                                                Tenant's last
+                                                                day
+                                                            </Label>
+                                                            <Input
+                                                                id={`terminated_on-${lease.id}`}
+                                                                name="terminated_on"
+                                                                type="date"
+                                                                required
+                                                                defaultValue={
+                                                                    lease.default_last_day
+                                                                }
+                                                                min={
+                                                                    lease.starts_on
+                                                                }
+                                                                max={
+                                                                    lease.ends_on
+                                                                }
+                                                            />
+                                                        </div>
+                                                    </ConfirmAction>
+                                                )}
+                                            {lease.can_change_last_day &&
+                                                lease.can_manage && (
+                                                    <div className="flex justify-end gap-2">
+                                                        <ConfirmAction
+                                                            form={end.form(
+                                                                lease.id,
+                                                            )}
+                                                            triggerLabel="Change last day"
+                                                            triggerSize="sm"
+                                                            variant="outline"
+                                                            confirmVariant="default"
+                                                            title="Change the last day?"
+                                                            description="No new invoices for periods starting after the last day. Invoices already issued stay; void them on the lease page if needed."
+                                                            confirmLabel="Save last day"
+                                                            testId={`change-last-day-${lease.id}`}
+                                                        >
+                                                            <div className="grid gap-2 py-2">
+                                                                <Label
+                                                                    htmlFor={`new_terminated_on-${lease.id}`}
+                                                                >
+                                                                    Tenant's
+                                                                    last day
+                                                                </Label>
+                                                                <Input
+                                                                    id={`new_terminated_on-${lease.id}`}
+                                                                    name="terminated_on"
+                                                                    type="date"
+                                                                    required
+                                                                    defaultValue={
+                                                                        lease.default_last_day
+                                                                    }
+                                                                    min={
+                                                                        lease.min_last_day
+                                                                    }
+                                                                    max={
+                                                                        lease.ends_on
+                                                                    }
+                                                                />
+                                                            </div>
+                                                        </ConfirmAction>
+                                                        <ConfirmAction
+                                                            form={end.form(
+                                                                lease.id,
+                                                            )}
+                                                            triggerLabel="Undo end"
+                                                            triggerSize="sm"
+                                                            variant="outline"
+                                                            confirmVariant="default"
+                                                            title="Undo the end of this lease?"
+                                                            description={`The lease runs to ${lease.ends_on} again and periods up to then are billed as usual.`}
+                                                            confirmLabel="Undo end"
+                                                            testId={`undo-end-${lease.id}`}
+                                                        >
+                                                            <input
+                                                                type="hidden"
+                                                                name="undo"
+                                                                value="1"
+                                                            />
+                                                        </ConfirmAction>
+                                                    </div>
                                                 )}
                                         </td>
                                     </tr>

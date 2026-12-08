@@ -71,20 +71,33 @@ class MoneyTest extends TestCase
         $this->assertSame(9905, Money::fromDecimal(' 99.05 ', 'NGN')->amount);
         $this->assertSame('NGN', Money::fromDecimal('1', 'NGN')->currency);
         $this->assertSame(123400, Money::fromDecimal('1,234', 'NGN')->amount);
-        $this->assertSame(99999999999999900, Money::fromDecimal('999,999,999,999,999', 'NGN')->amount);
+        $this->assertSame(Money::MAX_INPUT_AMOUNT, Money::fromDecimal('999,999,999,999.99', 'NGN')->amount);
+        $this->assertSame(Money::MAX_INPUT_AMOUNT, Money::fromDecimal('999999999999.99', 'NGN')->amount);
         $this->assertSame(1234500, Money::fromDecimal('12345', 'NGN')->amount);
     }
 
     public function test_from_decimal_rejects_bad_input(): void
     {
-        foreach (['', 'abc', '1.234', '-5', '1e5', '12.', '1,5', '1,2,3', '1 000', '12,34.00', '.5', '1234567890123456'] as $bad) {
+        $bad = [
+            '', 'abc', '1.234', '-5', '1e5', '12.', '1,5', '1,2,3', '1 000', '12,34.00', '.5', '1234567890123456',
+            '1,000,000,000,000', '1000000000000', '999,999,999,999,999',
+        ];
+
+        foreach ($bad as $value) {
             try {
-                Money::fromDecimal($bad, 'NGN');
-                $this->fail("Accepted [{$bad}]");
+                Money::fromDecimal($value, 'NGN');
+                $this->fail("Accepted [{$value}]");
             } catch (InvalidArgumentException) {
                 $this->addToAssertionCount(1);
             }
         }
+    }
+
+    public function test_to_decimal_string_handles_int_min(): void
+    {
+        $this->assertSame('-92233720368547758.08', Money::of(PHP_INT_MIN, 'NGN')->toDecimalString());
+        $this->assertSame('-0.05', Money::of(-5, 'NGN')->toDecimalString());
+        $this->assertSame('0.00', Money::of(0, 'NGN')->toDecimalString());
     }
 
     public function test_to_decimal_string(): void

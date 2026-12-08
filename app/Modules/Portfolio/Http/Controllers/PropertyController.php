@@ -84,7 +84,10 @@ class PropertyController extends Controller
 
         $scope = $this->scope($request);
         $units = Unit::query()->visibleTo($scope)->where('property_id', $property->id)->orderBy('label')->get();
-        $occupants = $this->occupancy->occupants($units->map(fn (Unit $unit) => $unit->id)->all());
+        $unitIds = $units->map(fn (Unit $unit) => $unit->id)->all();
+        $occupants = $this->occupancy->occupants($unitIds);
+        $leaseIds = $this->occupancy->activeLeaseIds($unitIds);
+        $seesTenants = $scope->grants(LandlordPermission::TenantsView);
         $canManage = $scope->canManageProperty($property->landlord_id, $property->id);
 
         return Inertia::render('properties/show', [
@@ -93,12 +96,13 @@ class PropertyController extends Controller
                 'id' => $unit->id,
                 'label' => $unit->label,
                 'occupied' => array_key_exists($unit->id, $occupants),
-                'tenant_name' => $scope->grants(LandlordPermission::TenantsView) ? ($occupants[$unit->id] ?? null) : null,
+                'tenant_name' => $seesTenants ? ($occupants[$unit->id] ?? null) : null,
+                'lease_id' => $seesTenants ? ($leaseIds[$unit->id] ?? null) : null,
             ]),
             'can' => [
                 'update' => $canManage,
                 'manage_units' => $canManage,
-                'create_lease' => $scope->grants(LandlordPermission::TenantsView) && $scope->grants(LandlordPermission::LeasesManage),
+                'create_lease' => $seesTenants && $scope->grants(LandlordPermission::LeasesManage),
             ],
         ]);
     }

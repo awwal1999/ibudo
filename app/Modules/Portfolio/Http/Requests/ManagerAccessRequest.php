@@ -32,14 +32,13 @@ abstract class ManagerAccessRequest extends FormRequest
                 'nullable', 'array',
                 function (string $attribute, mixed $value, Closure $fail): void {
                     $values = is_array($value) ? array_values(array_filter($value, 'is_string')) : [];
-                    $needsView = array_intersect($values, [
-                        LandlordPermission::TenantsCreate->value,
-                        LandlordPermission::TenantsEdit->value,
-                        LandlordPermission::LeasesManage->value,
-                    ]) !== [];
+                    $needsView = array_filter(
+                        $values,
+                        fn (string $permission) => LandlordPermission::tryFrom($permission)?->needsTenantsView() ?? false,
+                    ) !== [];
 
                     if ($needsView && ! in_array(LandlordPermission::TenantsView->value, $values, true)) {
-                        $fail('Tenant and lease actions need "View tenants".');
+                        $fail('Tenant, lease, charge and payment actions need "View tenants".');
                     }
                 },
             ],

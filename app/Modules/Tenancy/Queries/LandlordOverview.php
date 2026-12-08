@@ -32,9 +32,9 @@ final class LandlordOverview
         $activeCount = (clone $activeLeases)->count();
 
         $endingSoon = ! $canViewTenants ? [] : array_values((clone $activeLeases)
-            ->whereBetween('leases.ends_on', [$today->toDateString(), $today->addDays(self::ENDING_SOON_DAYS)->toDateString()])
+            ->whereRaw('coalesce(leases.terminated_on, leases.ends_on) between ? and ?', [$today->toDateString(), $today->addDays(self::ENDING_SOON_DAYS)->toDateString()])
             ->with(['tenant', 'unit.property'])
-            ->orderBy('leases.ends_on')
+            ->orderByRaw('coalesce(leases.terminated_on, leases.ends_on)')
             ->limit(10)
             ->get()
             ->map(fn (Lease $lease) => [
@@ -43,7 +43,7 @@ final class LandlordOverview
                 'tenant_name' => $lease->tenant->name,
                 'unit_label' => $lease->unit->label,
                 'property_name' => $lease->unit->property->name,
-                'ends_on' => $lease->ends_on->toDateString(),
+                'ends_on' => $lease->lastDay()->toDateString(),
             ])
             ->all());
 

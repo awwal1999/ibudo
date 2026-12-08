@@ -194,13 +194,13 @@ class ManagerTenancyAccessTest extends TestCase
         $manager = $this->selectedManager($landlord, $unitA, [LandlordPermission::TenantsView, LandlordPermission::LeasesManage]);
 
         $this->actingAs($manager)->post(route('leases.end', $leaseB))->assertForbidden();
-        $this->actingAs($manager)->post(route('leases.end', $leaseA))->assertRedirect();
+        $this->actingAs($manager)->post(route('leases.end', $leaseA), ['terminated_on' => '2027-01-14'])->assertRedirect();
 
         $this->assertSame(LeaseStatus::Ended, $leaseA->fresh()?->status);
         $this->assertSame(LeaseStatus::Active, $leaseB->fresh()?->status);
         $log = AuditLog::query()->where('action', 'lease.ended')->firstOrFail();
         $this->assertSame(['status' => 'active'], $log->before);
-        $this->assertSame(['status' => 'ended'], $log->after);
+        $this->assertSame(['status' => 'ended', 'terminated_on' => '2027-01-14'], $log->after);
     }
 
     public function test_lease_and_tenant_writes_also_need_tenants_view(): void

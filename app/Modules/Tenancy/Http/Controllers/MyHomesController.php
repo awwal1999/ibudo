@@ -33,11 +33,12 @@ class MyHomesController extends Controller
                 'property_address' => $lease->unit->property->address,
                 'unit_label' => $lease->unit->label,
                 'starts_on' => $lease->starts_on->toDateString(),
-                'ends_on' => $lease->ends_on->toDateString(),
+                'ends_on' => $lease->lastDay()->toDateString(),
                 'rent' => $lease->rent,
                 'period_label' => $lease->period->label(),
                 'status' => $lease->status->value,
-                'status_label' => $lease->status->label(),
+                'status_label' => $lease->statusLabel(),
+                'cancelled' => $lease->isCancelled(),
             ]);
 
         return Inertia::render('tenant/homes', ['homes' => $homes]);

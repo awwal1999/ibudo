@@ -1,0 +1,79 @@
+<?php
+
+namespace Tests\Concerns;
+
+use App\Modules\Billing\Accounting\LeaseAccounts;
+use App\Modules\Tenancy\Models\Lease;
+use Illuminate\Support\Facades\DB;
+
+trait AssertsLedgerInvariants
+{
+    /**
+     * Every journal has >= 2 entries in one currency and its debits equal its credits.
+     */
+    protected function assertEveryJournalBalances(): void
+    {
+        $bad = DB::table('ledger_entries')
+            ->select('journal_id')
+            ->groupBy('journal_id')
+            ->havingRaw("sum(case when direction = 'debit' then amount else -amount end) <> 0 or count(distinct currency) > 1 or count(*) < 2")
+            ->pluck('journal_id')
+            ->all();
+
+        $this->assertSame([], $bad, 'Unbalanced journals: '.implode(', ', $bad));
+
+        $empty = DB::table('journals')
+            ->whereNotExists(fn ($entries) => $entries->selectRaw('1')->from('ledger_entries')->whereColumn('ledger_entries.journal_id', 'journals.id'))
+            ->count();
+
+        $this->assertSame(0, $empty, 'A journal has no entries.');
+    }
+
+    /**
+     * Receivable balance == sum(open invoice totals - paid) - unallocated credit, plus every denormalized
+     * amount and status agrees with its parts.
+     */
+    protected function assertLeaseLedgerMatchesInvoices(Lease $lease): void
+    {
+        $balance = app(LeaseAccounts::class)->receivableBalance($lease)->amount;
+        $outstanding = (int) DB::table('invoices')
+            ->where('lease_id', $lease->id)
+            ->whereIn('status', ['open', 'partially_paid'])
+            ->sum(DB::raw('total - paid_amount'));
+        $paid = (int) DB::table('payments')->where('lease_id', $lease->id)->where('status', 'succeeded')->sum('amount');
+        $allocated = (int) DB::table('payment_allocations')
+            ->join('payments', 'payments.id', '=', 'payment_allocations.payment_id')
+            ->where('payments.lease_id', $lease->id)
+            ->sum('payment_allocations.amount');
+        $credit = $paid - $allocated;
+
+        $this->assertSame($outstanding - $credit, $balance, 'Receivable balance != open invoice balances - unallocated credit.');
+        $this->assertGreaterThanOrEqual(0, $credit, 'Payments are over-allocated.');
+        $this->assertTrue($credit === 0 || $outstanding === 0, 'Unallocated credit exists while invoices are outstanding.');
+
+        $this->assertSame(0, DB::table('payment_allocations')
+            ->join('payments', 'payments.id', '=', 'payment_allocations.payment_id')
+            ->where('payments.lease_id', $lease->id)
+            ->where('payments.status', '!=', 'succeeded')
+            ->count(), 'A reversed payment still has allocations.');
+
+        $this->assertSame(0, DB::table('invoice_lines')
+            ->join('invoices', 'invoices.id', '=', 'invoice_lines.invoice_id')
+            ->where('invoices.lease_id', $lease->id)
+            ->whereRaw('invoice_lines.paid_amount <> (select coalesce(sum(pa.amount), 0) from payment_allocations pa where pa.invoice_line_id = invoice_lines.id)')
+            ->count(), 'A line paid_amount differs from its allocations.');
+
+        $this->assertSame(0, DB::table('invoices')
+            ->where('lease_id', $lease->id)
+            ->whereRaw('paid_amount <> (select coalesce(sum(l.paid_amount), 0) from invoice_lines l where l.invoice_id = invoices.id)')
+            ->count(), 'An invoice paid_amount differs from its lines.');
+
+        $this->assertSame(0, DB::table('invoices')
+            ->where('lease_id', $lease->id)
+            ->where('status', '!=', 'void')
+            ->whereRaw("status <> case when paid_amount = 0 then 'open' when paid_amount = total then 'paid' else 'partially_paid' end")
+            ->count(), 'An invoice status disagrees with its paid amount.');
+
+        $this->assertEveryJournalBalances();
+    }
+}

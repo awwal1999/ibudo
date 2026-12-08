@@ -17,6 +17,7 @@ use App\Modules\Tenancy\Enums\LeaseStatus;
 use App\Modules\Tenancy\Http\Requests\TenantRequest;
 use App\Modules\Tenancy\Models\Lease;
 use App\Modules\Tenancy\Models\Tenant;
+use App\Support\BusinessDate;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -105,11 +106,16 @@ class TenantController extends Controller
                     'property_name' => $lease->unit->property->name,
                     'starts_on' => $lease->starts_on->toDateString(),
                     'ends_on' => $lease->ends_on->toDateString(),
+                    'terminated_on' => $lease->terminated_on?->toDateString(),
+                    'default_last_day' => ($lease->terminated_on ?? $lease->clampToTerm(BusinessDate::today()))->toDateString(),
+                    'min_last_day' => BusinessDate::today()->toDateString(),
                     'period_label' => $lease->period->label(),
                     'rent' => $lease->rent,
                     'status' => $lease->status->value,
-                    'status_label' => $lease->status->label(),
-                    'can_end' => $lease->status !== LeaseStatus::Ended,
+                    'status_label' => $lease->statusLabel(),
+                    'cancelled' => $lease->isCancelled(),
+                    'can_end' => $lease->status === LeaseStatus::Active && $lease->terminated_on === null,
+                    'can_change_last_day' => $lease->status === LeaseStatus::Active && $lease->terminated_on !== null,
                     'can_manage' => Gate::allows('update', $lease),
                 ]),
             'can' => [

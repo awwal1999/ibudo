@@ -30,13 +30,37 @@ enum LandlordPermission: string
     }
 
     /**
-     * Permissions an owner can grant to a manager today. The rest arrive with later phases.
+     * Permissions an owner can grant to a manager today. reports.view arrives with a later phase.
      *
      * @return list<self>
      */
     public static function assignable(): array
     {
-        return [self::PropertiesManage, self::TenantsView, self::TenantsCreate, self::TenantsEdit, self::LeasesManage];
+        return [
+            self::PropertiesManage,
+            self::TenantsView,
+            self::TenantsCreate,
+            self::TenantsEdit,
+            self::LeasesManage,
+            self::ChargesManage,
+            self::PaymentsView,
+            self::PaymentsRecordOffline,
+        ];
+    }
+
+    /**
+     * Powers that show tenant details, so granting them requires tenants.view.
+     */
+    public function needsTenantsView(): bool
+    {
+        return in_array($this, [
+            self::TenantsCreate,
+            self::TenantsEdit,
+            self::LeasesManage,
+            self::ChargesManage,
+            self::PaymentsView,
+            self::PaymentsRecordOffline,
+        ], true);
     }
 
     /**

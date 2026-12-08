@@ -39,4 +39,16 @@ class SyncLeaseStatusesTest extends TestCase
         $this->assertSame('5 0 * * *', $event->expression);
         $this->assertSame('Africa/Lagos', $event->timezone);
     }
+
+    public function test_lease_with_a_last_day_ends_the_day_after_it(): void
+    {
+        $this->travelTo(Carbon::parse('2027-02-01 00:05:00', 'Africa/Lagos'));
+        $lastDayYesterday = Lease::factory()->create(['terminated_on' => '2027-01-31', 'status' => LeaseStatus::Active]);
+        $lastDayToday = Lease::factory()->create(['terminated_on' => '2027-02-01', 'status' => LeaseStatus::Active]);
+
+        $this->artisan('leases:sync-statuses')->assertSuccessful();
+
+        $this->assertSame(LeaseStatus::Ended, $lastDayYesterday->fresh()?->status);
+        $this->assertSame(LeaseStatus::Active, $lastDayToday->fresh()?->status);
+    }
 }
