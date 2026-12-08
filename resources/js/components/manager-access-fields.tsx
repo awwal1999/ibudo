@@ -3,7 +3,14 @@ import InputError from '@/components/input-error';
 import type { ManagerAccess, ManagerFormOptions } from '@/types';
 
 const TENANTS_VIEW = 'tenants.view';
-const NEEDS_TENANTS_VIEW = ['tenants.create', 'tenants.edit', 'leases.manage'];
+const NEEDS_TENANTS_VIEW = [
+    'tenants.create',
+    'tenants.edit',
+    'leases.manage',
+    'charges.manage',
+    'payments.view',
+    'payments.record_offline',
+];
 
 /** First error for a field or any of its array items (e.g. `permissions.2`). */
 function firstError(
@@ -32,7 +39,7 @@ export default function ManagerAccessFields({
 }: Props) {
     const [scope, setScope] = useState(defaults.scope);
     const [checked, setChecked] = useState<string[]>(defaults.permissions);
-    // Mirrors the server rule: tenant and lease actions need View tenants.
+    // Mirrors the server rule: tenant, lease, charge and payment actions need View tenants.
     const viewLocked = checked.some((value) =>
         NEEDS_TENANTS_VIEW.includes(value),
     );
@@ -116,7 +123,8 @@ export default function ManagerAccessFields({
                     with you.
                 </p>
                 <p className="text-sm text-muted-foreground">
-                    Add, edit and lease actions need View tenants.
+                    Add, edit, lease, charge and payment actions need View
+                    tenants.
                 </p>
                 {permissions.map((permission) => {
                     const locked =
