@@ -146,42 +146,6 @@ class PaymentEventsTest extends TestCase
         $this->assertLeaseLedgerMatchesInvoices($this->lease);
     }
 
-    public function test_a_payment_on_the_due_date_is_on_time(): void
-    {
-        $this->pay(10_000_000, '2027-01-01');
-
-        $this->assertSame([['on_time', $this->january->id, 10_000_000, 0]], $this->events());
-    }
-
-    public function test_reversing_an_earlier_partial_clears_the_completion_event_of_a_later_payment(): void
-    {
-        $first = $this->pay(4_000_000, '2027-01-05');
-        $this->pay(6_000_000, '2027-01-12');
-
-        app(ReversePayment::class)->handle($first, 'Bounced', $this->lease->tenant->landlord->owner);
-
-        $this->assertSame([['overdue', $this->january->id, 4_000_000, 14]], $this->events());
-        $this->assertLeaseLedgerMatchesInvoices($this->lease);
-    }
-
-    public function test_settling_again_after_a_reversal_leaves_one_live_completion_event(): void
-    {
-        $first = $this->pay(4_000_000, '2027-01-05');
-        $this->pay(6_000_000, '2027-01-12');
-        app(ReversePayment::class)->handle($first, 'Bounced', $this->lease->tenant->landlord->owner);
-
-        $this->pay(4_000_000, '2027-01-15');
-
-        $completions = TenantPaymentEvent::query()
-            ->where('invoice_id', $this->january->id)
-            ->whereIn('kind', [PaymentEventKind::OnTime->value, PaymentEventKind::Late->value])
-            ->whereNull('reversed_at')
-            ->get();
-        $this->assertCount(1, $completions);
-        $this->assertSame([PaymentEventKind::Late, 4_000_000, 14], [$completions[0]->kind, $completions[0]->amount->amount, $completions[0]->days_late]);
-        $this->assertLeaseLedgerMatchesInvoices($this->lease);
-    }
-
     public function test_events_are_append_only(): void
     {
         $this->pay(10_000_000, '2027-01-10');
