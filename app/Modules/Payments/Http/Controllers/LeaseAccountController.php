@@ -30,7 +30,7 @@ class LeaseAccountController extends Controller
         return Inertia::render('leases/show', [
             'lease' => [
                 'id' => $lease->id,
-                'tenant' => ['id' => $lease->tenant->id, 'name' => $lease->tenant->name, 'phone' => $lease->tenant->phone],
+                'tenant' => ['id' => $lease->tenant->id, 'name' => $lease->tenant->name],
                 'unit_label' => $lease->unit->label,
                 'property_name' => $lease->unit->property->name,
                 'starts_on' => $lease->starts_on->toDateString(),

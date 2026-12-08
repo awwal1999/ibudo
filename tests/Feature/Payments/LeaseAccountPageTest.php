@@ -46,6 +46,7 @@ class LeaseAccountPageTest extends TestCase
                 ->component('leases/show')
                 ->where('lease.id', $lease->id)
                 ->where('lease.tenant.id', $lease->tenant_id)
+                ->missing('lease.tenant.phone')
                 ->where('account.balance.amount', 120_500_000 - 20_000_000)
                 ->where('account.outstanding.amount', 100_500_000)
                 ->where('account.credit.amount', 0)

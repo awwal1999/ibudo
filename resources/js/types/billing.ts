@@ -58,7 +58,7 @@ export type LeaseAccount = {
 
 export type LeaseDetail = {
     id: number;
-    tenant: { id: number; name: string; phone: string };
+    tenant: { id: number; name: string };
     unit_label: string;
     property_name: string;
     starts_on: string;
