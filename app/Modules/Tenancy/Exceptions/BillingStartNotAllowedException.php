@@ -10,12 +10,4 @@ final class BillingStartNotAllowedException extends InvalidArgumentException
     {
         parent::__construct($message);
     }
-
-    /**
-     * The chosen billing start falls after the lease ends, so the lease would never be billed.
-     */
-    public static function nothingToBill(): self
-    {
-        return new self('Nothing left to bill on this lease. Choose another option.');
-    }
 }

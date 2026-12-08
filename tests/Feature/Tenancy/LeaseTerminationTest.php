@@ -332,23 +332,26 @@ class LeaseTerminationTest extends TestCase
         $this->assertSame(0, AuditLog::query()->where('action', 'lease.last_day_changed')->count());
     }
 
-    public function test_billing_start_with_nothing_left_to_bill_is_refused(): void
+    public function test_billing_start_with_nothing_left_to_bill_creates_an_unbilled_lease(): void
     {
         $cases = [
             // Today is 2027-01-15: the next monthly period (2027-02-01) is after the lease ends.
-            ['2026-02-01', '2027-01-31', 'next_period'],
+            ['2026-02-01', '2027-01-31', 'next_period', '2027-02-01'],
             // The lease already ended; its "current period" start is after its end.
-            ['2026-01-01', '2026-06-30', 'current_period'],
+            ['2026-01-01', '2026-06-30', 'current_period', '2027-01-01'],
         ];
 
-        foreach ($cases as [$startsOn, $endsOn, $choice]) {
+        foreach ($cases as [$startsOn, $endsOn, $choice, $billingStartsOn]) {
             $existing = $this->lease(['starts_on' => '2025-01-01', 'ends_on' => '2025-12-31', 'status' => LeaseStatus::Ended]);
 
             $this->actingAs($existing->tenant->landlord->owner)
                 ->post(route('leases.store'), $this->payload($existing, ['starts_on' => $startsOn, 'ends_on' => $endsOn, 'period' => 'monthly', 'billing_start' => $choice]))
-                ->assertSessionHasErrors(['billing_start' => 'Nothing left to bill on this lease. Choose another option.']);
+                ->assertSessionHasNoErrors()
+                ->assertInertiaFlash('toast', ['type' => 'info', 'message' => 'Lease added. Nothing left to bill on it.']);
 
-            $this->assertSame(1, Lease::where('unit_id', $existing->unit_id)->count());
+            $created = Lease::where('unit_id', $existing->unit_id)->where('starts_on', $startsOn)->firstOrFail();
+            $this->assertSame($billingStartsOn, $created->billing_starts_on->toDateString());
+            $this->assertSame(0, Invoice::where('lease_id', $created->id)->count());
         }
     }
 }

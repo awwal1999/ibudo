@@ -116,7 +116,11 @@ class LeaseController extends Controller
             'currency' => $lease->rent->currency,
         ]);
 
-        Inertia::flash('toast', ['type' => 'success', 'message' => 'Lease created.']);
+        if ($lease->billing_starts_on->toDateString() > $lease->ends_on->toDateString()) {
+            Inertia::flash('toast', ['type' => 'info', 'message' => 'Lease added. Nothing left to bill on it.']);
+        } else {
+            Inertia::flash('toast', ['type' => 'success', 'message' => 'Lease created.']);
+        }
 
         return to_route('tenants.show', $tenant);
     }
