@@ -13,6 +13,7 @@ use App\Modules\Billing\Models\Invoice;
 use App\Modules\Tenancy\Models\Lease;
 use App\Support\BusinessDate;
 use App\Support\IdempotencyKeyConflict;
+use App\Support\LeaseCancelledException;
 use App\Support\Money;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\RedirectResponse;
@@ -40,6 +41,8 @@ class InvoiceController extends Controller
             );
         } catch (IdempotencyKeyConflict $e) {
             return back()->withErrors(['idempotency_key' => $e->getMessage()]);
+        } catch (LeaseCancelledException $e) {
+            return back()->withErrors(['lease' => $e->getMessage()]);
         }
 
         if (! $invoice->wasRecentlyCreated) {

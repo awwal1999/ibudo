@@ -17,6 +17,7 @@ use App\Support\Money;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Str;
 use Tests\Concerns\CreatesLandlords;
 use Tests\Concerns\CreatesManagers;
@@ -126,5 +127,28 @@ class InvoiceHttpTest extends TestCase
 
         $this->assertSame(InvoiceStatus::Open, $invoice->fresh()?->status);
         $this->assertSame(1, Invoice::query()->count());
+    }
+
+    /**
+     * Cancel the lease in the database once the policy has allowed the write, so only the action's lock sees it.
+     */
+    private function cancelAfterAuthorization(Lease $lease): void
+    {
+        Gate::after(function () use ($lease): void {
+            Lease::query()->whereKey($lease->id)->update(['terminated_on' => $lease->starts_on->subDay()->toDateString()]);
+        });
+    }
+
+    public function test_a_lease_cancelled_after_authorization_is_a_form_error(): void
+    {
+        $lease = $this->lease();
+        $this->cancelAfterAuthorization($lease);
+
+        $this->actingAs($lease->tenant->landlord->owner)->post(route('invoices.store', $lease), [
+            'name' => 'Repair', 'amount' => '1,000', 'idempotency_key' => (string) Str::uuid(),
+        ])->assertRedirect()->assertSessionHasErrors(['lease' => 'This lease was cancelled.']);
+
+        $this->assertSame(0, Invoice::query()->where('kind', InvoiceKind::OneOff)->count());
+        $this->assertSame(0, AuditLog::query()->where('action', 'invoice.one_off_created')->count());
     }
 }

@@ -16,6 +16,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Tests\Concerns\CreatesLandlords;
@@ -164,5 +165,28 @@ class PaymentHttpTest extends TestCase
         $this->actingAs($recorder)->post(route('payments.store', $leaseA), ['amount' => '2,000', 'paid_on' => '2027-01-15', 'idempotency_key' => (string) Str::uuid()])
             ->assertSessionHasNoErrors();
         $this->assertSame($recorder->id, AuditLog::query()->where('action', 'payment.recorded')->firstOrFail()->actor_user_id);
+    }
+
+    /**
+     * Cancel the lease in the database once the policy has allowed the write, so only the action's lock sees it.
+     */
+    private function cancelAfterAuthorization(Lease $lease): void
+    {
+        Gate::after(function () use ($lease): void {
+            Lease::query()->whereKey($lease->id)->update(['terminated_on' => $lease->starts_on->subDay()->toDateString()]);
+        });
+    }
+
+    public function test_a_lease_cancelled_after_authorization_is_a_form_error(): void
+    {
+        $lease = $this->lease();
+        $this->cancelAfterAuthorization($lease);
+
+        $this->actingAs($lease->tenant->landlord->owner)->post(route('payments.store', $lease), [
+            'amount' => '1,000', 'paid_on' => '2027-01-15', 'idempotency_key' => (string) Str::uuid(),
+        ])->assertRedirect()->assertSessionHasErrors(['lease' => 'This lease was cancelled.']);
+
+        $this->assertSame(0, Payment::count());
+        $this->assertSame(0, AuditLog::query()->where('action', 'payment.recorded')->count());
     }
 }

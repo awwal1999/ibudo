@@ -13,6 +13,7 @@ use App\Modules\Payments\Http\Requests\ReversePaymentRequest;
 use App\Modules\Payments\Models\Payment;
 use App\Modules\Tenancy\Models\Lease;
 use App\Support\IdempotencyKeyConflict;
+use App\Support\LeaseCancelledException;
 use App\Support\Money;
 use Carbon\CarbonImmutable;
 use Illuminate\Filesystem\FilesystemAdapter;
@@ -46,6 +47,8 @@ class PaymentController extends Controller
             );
         } catch (IdempotencyKeyConflict $e) {
             return back()->withErrors(['idempotency_key' => $e->getMessage()]);
+        } catch (LeaseCancelledException $e) {
+            return back()->withErrors(['lease' => $e->getMessage()]);
         }
 
         if (! $payment->wasRecentlyCreated) {

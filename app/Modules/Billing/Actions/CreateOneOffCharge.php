@@ -9,11 +9,11 @@ use App\Modules\Billing\Events\InvoicesIssued;
 use App\Modules\Billing\Models\Invoice;
 use App\Modules\Tenancy\Models\Lease;
 use App\Support\IdempotencyKeyConflict;
+use App\Support\LeaseCancelledException;
 use App\Support\Money;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
-use LogicException;
 
 final class CreateOneOffCharge
 {
@@ -63,7 +63,7 @@ final class CreateOneOffCharge
 
             // Re-checked under the lock: a cancel may have committed after the policy check.
             if ($lease->isCancelled()) {
-                throw new LogicException('This lease was cancelled.');
+                throw new LeaseCancelledException;
             }
 
             $invoice = $this->issue->handle($lease, InvoiceKind::OneOff, null, $dueOn, [

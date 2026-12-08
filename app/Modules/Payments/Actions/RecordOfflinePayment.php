@@ -12,6 +12,7 @@ use App\Modules\Payments\Enums\PaymentStatus;
 use App\Modules\Payments\Models\Payment;
 use App\Modules\Tenancy\Models\Lease;
 use App\Support\IdempotencyKeyConflict;
+use App\Support\LeaseCancelledException;
 use App\Support\Money;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -19,7 +20,6 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use InvalidArgumentException;
-use LogicException;
 use RuntimeException;
 use Throwable;
 
@@ -81,7 +81,7 @@ final class RecordOfflinePayment
 
                 // Re-checked under the lock: a cancel may have committed after the policy check.
                 if ($locked->isCancelled()) {
-                    throw new LogicException('This lease was cancelled.');
+                    throw new LeaseCancelledException;
                 }
 
                 $payment = new Payment;
