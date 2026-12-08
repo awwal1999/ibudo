@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Tenancy\Http\Controllers\LeaseController;
+use App\Modules\Tenancy\Http\Controllers\LeaseLateFeeController;
 use App\Modules\Tenancy\Http\Controllers\TenantController;
 use App\Modules\Tenancy\Http\Controllers\TenantInviteController;
 use Illuminate\Support\Facades\Route;
@@ -17,3 +18,7 @@ Route::delete('tenants/{tenant}/invite', [TenantInviteController::class, 'destro
 Route::get('leases/create', [LeaseController::class, 'create'])->name('leases.create');
 Route::post('leases', [LeaseController::class, 'store'])->name('leases.store');
 Route::post('leases/{lease}/end', [LeaseController::class, 'end'])->whereNumber('lease')->name('leases.end');
+
+Route::put('leases/{lease}/late-fee', [LeaseLateFeeController::class, 'update'])
+    ->whereNumber('lease')
+    ->name('leases.late-fee.update');

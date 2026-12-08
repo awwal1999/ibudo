@@ -61,4 +61,20 @@ class LeasePolicy
             && $scope->grants(LandlordPermission::ChargesManage)
             && $scope->includes($lease->landlord_id, $lease->unit->property_id);
     }
+
+    /**
+     * Late fees are charges on the lease: the lease power plus the charge power (pending Margaret, decision 2).
+     * A cancelled lease has nothing left to charge.
+     */
+    public function manageLateFee(User $user, Lease $lease): bool
+    {
+        $scope = $this->access->forUser($user);
+
+        return ! $lease->isCancelled()
+            && $scope !== null
+            && $scope->grants(LandlordPermission::TenantsView)
+            && $scope->grants(LandlordPermission::LeasesManage)
+            && $scope->grants(LandlordPermission::ChargesManage)
+            && $scope->includes($lease->landlord_id, $lease->unit->property_id);
+    }
 }

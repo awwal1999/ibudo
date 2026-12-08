@@ -3,6 +3,7 @@
 namespace App\Modules\Tenancy\Actions;
 
 use App\Modules\Portfolio\Models\Unit;
+use App\Modules\Tenancy\Data\LateFeeSettings;
 use App\Modules\Tenancy\Enums\BillingStart;
 use App\Modules\Tenancy\Enums\LeasePeriod;
 use App\Modules\Tenancy\Enums\LeaseStatus;
@@ -26,6 +27,7 @@ final class CreateLease
      *                                      today. Upcoming leases only allow LeaseStart.
      *                                      The chosen start may fall after ends_on (tenant already paid the last
      *                                      period): the lease is then never billed.
+     * @param  LateFeeSettings|null  $lateFee  Off when null (pending Margaret, decision 2).
      *
      * @throws BillingStartNotAllowedException when an upcoming lease picks anything but LeaseStart
      */
@@ -37,12 +39,13 @@ final class CreateLease
         LeasePeriod $period,
         Money $rent,
         BillingStart $billingStart = BillingStart::LeaseStart,
+        ?LateFeeSettings $lateFee = null,
     ): Lease {
         if ($unit->landlord_id !== $tenant->landlord_id) {
             throw new InvalidArgumentException('Unit and tenant belong to different landlords.');
         }
 
-        return DB::transaction(function () use ($unit, $tenant, $startsOn, $endsOn, $period, $rent, $billingStart) {
+        return DB::transaction(function () use ($unit, $tenant, $startsOn, $endsOn, $period, $rent, $billingStart, $lateFee) {
             // Serialize lease creation per unit.
             Unit::query()->whereKey($unit->id)->lockForUpdate()->firstOrFail();
 
@@ -95,6 +98,7 @@ final class CreateLease
                 'tenant_id' => $tenant->id,
                 'status' => $status,
                 'billing_starts_on' => $billingStartsOn,
+                ...($lateFee ?? LateFeeSettings::none())->toAttributes(),
             ]);
             if ($status === LeaseStatus::Ended) {
                 $lease->forceFill(['ended_at' => now()]);

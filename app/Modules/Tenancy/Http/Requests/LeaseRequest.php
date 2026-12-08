@@ -2,7 +2,11 @@
 
 namespace App\Modules\Tenancy\Http\Requests;
 
+use App\Models\User;
+use App\Modules\Portfolio\Access\LandlordAccess;
+use App\Modules\Portfolio\Enums\LandlordPermission;
 use App\Modules\Tenancy\Enums\BillingStart;
+use App\Modules\Tenancy\Enums\LateFeeType;
 use App\Modules\Tenancy\Enums\LeasePeriod;
 use App\Modules\Tenancy\Models\Lease;
 use App\Support\BusinessDate;
@@ -27,7 +31,7 @@ class LeaseRequest extends FormRequest
      */
     public function rules(): array
     {
-        return [
+        $rules = [
             'unit_id' => ['required', 'integer'],
             'tenant_id' => ['required', 'integer'],
             'starts_on' => ['required', 'date_format:Y-m-d'],
@@ -47,6 +51,16 @@ class LeaseRequest extends FormRequest
                 },
             ],
         ];
+
+        $lateFee = LateFeeRules::rules(typeRequired: false);
+        // A late fee is a charge: setting one needs charges.manage on top of creating leases (decision 2).
+        $lateFee['late_fee_type'][] = function (string $attribute, mixed $value, Closure $fail): void {
+            if ($value !== null && $value !== LateFeeType::None->value && ! $this->canSetLateFee()) {
+                $fail('You need permission to manage charges to set a late fee.');
+            }
+        };
+
+        return array_merge($rules, $lateFee);
     }
 
     /**
@@ -54,6 +68,14 @@ class LeaseRequest extends FormRequest
      */
     public function messages(): array
     {
-        return ['billing_start.required' => 'Choose which rent periods to bill.'];
+        return ['billing_start.required' => 'Choose which rent periods to bill.', ...LateFeeRules::messages()];
+    }
+
+    private function canSetLateFee(): bool
+    {
+        $user = $this->user();
+
+        return $user instanceof User
+            && app(LandlordAccess::class)->forUser($user)?->grants(LandlordPermission::ChargesManage) === true;
     }
 }

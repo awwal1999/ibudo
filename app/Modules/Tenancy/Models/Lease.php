@@ -4,6 +4,8 @@ namespace App\Modules\Tenancy\Models;
 
 use App\Modules\Portfolio\Access\AccessScope;
 use App\Modules\Portfolio\Models\Unit;
+use App\Modules\Tenancy\Data\LateFeeSettings;
+use App\Modules\Tenancy\Enums\LateFeeType;
 use App\Modules\Tenancy\Enums\LeasePeriod;
 use App\Modules\Tenancy\Enums\LeaseStatus;
 use App\Support\Casts\MoneyCast;
@@ -29,6 +31,10 @@ use Illuminate\Support\Carbon;
  * @property Carbon|null $ended_at
  * @property CarbonImmutable|null $terminated_on
  * @property CarbonImmutable $billing_starts_on
+ * @property LateFeeType $late_fee_type
+ * @property int|null $late_fee_value
+ * @property int $late_fee_grace_days
+ * @property bool $late_fee_recurring
  * @property-read Unit $unit
  * @property-read Tenant $tenant
  */
@@ -38,6 +44,17 @@ class Lease extends Model
     use HasFactory;
 
     protected $fillable = ['starts_on', 'ends_on', 'period', 'rent'];
+
+    /**
+     * Column defaults, so a lease built in memory reads "no late fee" before it is saved and refreshed.
+     *
+     * @var array<string, mixed>
+     */
+    protected $attributes = [
+        'late_fee_type' => 'none',
+        'late_fee_grace_days' => 0,
+        'late_fee_recurring' => false,
+    ];
 
     protected function casts(): array
     {
@@ -49,6 +66,10 @@ class Lease extends Model
             'ended_at' => 'datetime',
             'terminated_on' => 'immutable_date',
             'billing_starts_on' => 'immutable_date',
+            'late_fee_type' => LateFeeType::class,
+            'late_fee_value' => 'integer',
+            'late_fee_grace_days' => 'integer',
+            'late_fee_recurring' => 'boolean',
             'rent' => MoneyCast::class.':rent_amount,currency',
         ];
     }
@@ -80,6 +101,11 @@ class Lease extends Model
     public function lastDay(): CarbonImmutable
     {
         return $this->terminated_on ?? $this->ends_on;
+    }
+
+    public function lateFee(): LateFeeSettings
+    {
+        return LateFeeSettings::fromLease($this);
     }
 
     /**
