@@ -40,6 +40,22 @@ enum LandlordPermission: string
     }
 
     /**
+     * Keep only assignable permissions from raw stored or submitted values, in their given order.
+     *
+     * @param  array<mixed>  $values
+     * @return list<self>
+     */
+    public static function filterAssignable(array $values): array
+    {
+        $assignable = self::assignable();
+
+        return array_values(array_filter(
+            array_map(fn (mixed $value) => is_string($value) ? self::tryFrom($value) : null, $values),
+            fn (?self $permission) => $permission !== null && in_array($permission, $assignable, true),
+        ));
+    }
+
+    /**
      * @return list<array{value: string, label: string}>
      */
     public static function options(): array

@@ -82,14 +82,13 @@ class ManagerAssignment extends Model
     }
 
     /**
+     * Stored permissions that an owner can currently grant; anything else stored is ignored.
+     *
      * @return list<LandlordPermission>
      */
     public function permissionList(): array
     {
-        return array_values(array_filter(array_map(
-            fn (string $value) => LandlordPermission::tryFrom($value),
-            $this->permissions,
-        )));
+        return LandlordPermission::filterAssignable($this->permissions);
     }
 
     public function toAccessScope(): AccessScope
