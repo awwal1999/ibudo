@@ -15,10 +15,9 @@ Spec: `docs/superpowers/specs/2026-12-07-mvp-core-collections-design.md` (sectio
 Implemented now as described; each is isolated so a different answer changes one class. Do not merge to production before sign-off.
 
 1. **Lease termination semantics.** `EndLease` records `terminated_on` = the tenant's last day (default today, clamped into the lease term; must be within `starts_on..ends_on`). Billing never issues a period whose `period_start >= coalesce(terminated_on, ends_on + 1 day)`. Already-issued invoices are untouched (no auto-void, no refund, no proration); the landlord voids manually. Overlap checks treat `coalesce(terminated_on, ends_on)` as the lease's last occupied day, for ended leases too. Isolated in `EndLease`, `LeaseSchedule::periods()`, `CreateLease` overlap query.
-2. **No proration.** Every period invoice carries the full rent, including a short final period (lease ends mid-period) and the first period after `billing_starts_on`. Isolated in `GenerateInvoices`.
+2. **No proration.** Every period invoice carries the full rent, including a short final period (lease ends mid-period) and every billed period. Isolated in `GenerateInvoices`.
 3. **Dues bill once per lease period** at the template amount, on the same invoice as rent. No independent dues frequency in MVP (spec 4 mentions "own frequency"). Isolated in `GenerateInvoices`.
 4. **Offline overpayment becomes tenant credit.** Unallocated money stays on the payment, the receivable goes negative, and credit is applied automatically to the next invoice issued (and any open invoice). Online overpayment rules arrive with Phase 4.
-5. **"Tenant has paid all past periods" on lease creation** sets `billing_starts_on` to today (Lagos), or `starts_on` for a future lease. Periods that ended before that date are never billed; the period containing today IS billed (the landlord voids it or records the payment if it was already paid).
 
 ## Global Constraints
 
@@ -28,13 +27,15 @@ Implemented now as described; each is isolated so a different answer changes one
 - Ledger is append-only: `journals` and `ledger_entries` reject `UPDATE`/`DELETE` via a Postgres trigger (`ledger_reject_change()`) AND model `updating`/`deleting` events throwing `LogicException`. Corrections are reversing journals. Every journal has >= 2 lines, one currency, positive amounts and debits == credits, else `UnbalancedJournalException` and nothing is written.
 - Ledger accounts: `tenant_receivable` per lease (`owner_type = 'lease'`), `landlord_payable` per landlord (`owner_type = 'landlord'`), via `Billing\Accounting\LeaseAccounts`. Issue: Dr receivable / Cr payable. Offline payment: Dr payable / Cr receivable. Void and reversal post the mirror journal.
 - Dates: "today" is `BusinessDate::today()` (`Africa/Lagos`). Date-cast attributes are UTC midnight while `BusinessDate::today()` is Lagos midnight, so compare dates with `->toDateString()` strings, never Carbon instant comparisons across the two.
-- Periods: period k starts at `starts_on->addMonthsNoOverflow(k * months)` (annual 12, biannual 6, quarterly 3, monthly 1), always computed from `starts_on` (no drift); `period_end = min(next start - 1 day, ends_on)`; `due_on = period_start`; issued when `period_start - landlord.invoice_lead_days <= today`; skipped when `period_end < billing_starts_on`; never issued when `period_start >= coalesce(terminated_on, ends_on + 1 day)`.
+- Periods: period k starts at `starts_on->addMonthsNoOverflow(k * months)` (annual 12, biannual 6, quarterly 3, monthly 1), always computed from `starts_on` (no drift); `period_end = min(next start - 1 day, ends_on)`; `due_on = period_start`; issued when `period_start - landlord.invoice_lead_days <= today`; skipped when `period_start < billing_starts_on`; never issued when `period_start >= coalesce(terminated_on, ends_on + 1 day)`.
 - Idempotency: one period invoice per `(lease_id, period_start)` (partial unique index `WHERE kind = 'period'`, void invoices included so a voided period is never re-billed); `GenerateInvoices` and `AllocateLeasePayments` lock the lease row (`lockForUpdate`) and are safe to run repeatedly.
 - Allocation (spec 5.7): unallocated money of `succeeded` payments, oldest `paid_on` then id first, applied to `open`/`partially_paid` invoices by `due_on` then id, within an invoice lines ordered rent, dues, late_fee, one_off, then line id.
 - Void: only invoices with `paid_amount = 0`. Reverse: only `succeeded` payments, reason required; allocations deleted then allocation re-run.
 - Permissions: `charges.manage`, `payments.view`, `payments.record_offline` become assignable; each requires `tenants.view` (server rule + UI auto-check, same as existing dependents). Policies check `tenants.view` AND the action permission AND property scope via `LandlordAccess::allows($user, $landlordId, $permission, $propertyId)`. Owners pass every check.
 - Authorization before validation: FormRequests `authorize()` via the policy, and controllers call `Gate::authorize`. Out-of-scope or foreign records return 403 (policy); tenant-side foreign leases return 404.
 - Audit: every Billing/Payments write is recorded with `AuditLogger::record($action, $subject, $before, $after, $landlordId)` for owners and managers alike (the row a manager write produces is identical to what `ManagerAudit` writes; owners are audited too because these are money writes, same precedent as tenant invites). Lease writes stay on `ManagerAudit`. Action names: `charge_template.created|updated|deleted`, `invoice.one_off_created`, `invoice.voided`, `payment.recorded`, `payment.reversed`.
+- Billing start (`leases.billing_starts_on`) is always a period boundary computed server-side from the lease-create choice `billing_start` (`App\Modules\Tenancy\Enums\BillingStart`): `lease_start` (default) = `starts_on`; `after_current_period` ("Tenant has paid for the current period") = the first period start strictly after today (Lagos), via `LeasePeriod::firstStartAfter()`. Never user-entered as a date. `CreateLease` asserts `LeasePeriod::isPeriodStart()` before saving.
+- Stale-tab guard (main, PR #5): `resources/js/hooks/use-landlord-header.ts` adds `X-Landlord-Id` to every non-GET Inertia visit and `ResolveCurrentLandlord::HEADER` redirects to the dashboard with an error toast on mismatch. Every new landlord-context write route in this plan is covered automatically (no per-form work); all writes, including the multipart proof upload, go through Inertia `<Form>`/router so they carry the header. GET downloads (CSV, proof) are safe methods and are not checked. Tests that post without the header still pass (the guard only acts when the header is present).
 - Landlord routes use `PortfolioServiceProvider::LANDLORD_MIDDLEWARE`; tenant routes use `TenancyServiceProvider::TENANT_MIDDLEWARE` and are scoped strictly by `tenants.user_id`.
 - Proof uploads: optional, `jpg,jpeg,png,pdf`, max 5 MB, stored on the private `local` disk under `payment-proofs/{landlord_id}/`, served only through `payments.proof` (policy `view`). Never exposed to tenants.
 - CSV export streams (`response()->streamDownload`), uses the same filters and `Payment::visibleTo()` as the list, and neutralizes formula injection (cells starting with `= + - @ \t \r` are prefixed with `'`). `fputcsv` always gets an explicit `escape: ''` (PHP 8.4 deprecation).
@@ -48,7 +49,6 @@ Implemented now as described; each is isolated so a different answer changes one
 - **Full-rent short periods:** a lease ending mid-period gets a full-rent last invoice (pending Margaret, decision 2). Landlord can void.
 - **Voided period is never re-billed:** the partial unique index includes void invoices on purpose (otherwise the daily job would recreate it). To re-bill, add a one-off charge.
 - **Template edits are forward only:** changing or deleting a dues template never alters issued invoices; `invoice_lines` keep name and amount snapshots (`charge_template_id` is `nullOnDelete`).
-- **Multi-tab landlord context drift (from 2b):** writes here are bound to a lease/invoice/payment in the URL and the policy checks that record's landlord against the current context, so a drifted tab gets 403, never a cross-landlord write. The hidden-landlord-id 409 fix stays deferred.
 - **Allocation is incremental, not recomputed:** existing allocations are kept when new invoices or payments arrive; only reversal releases money. Result equals a full recompute except after reversals, where freed credit flows to the oldest open lines.
 - **Invoice generation runs inside the lease-creation transaction:** a billing failure rolls back lease creation (safer than a lease with missing invoices). The daily command logs and skips failing leases.
 - **`local` disk has `serve => true`:** Laravel serves files from it only via signed URLs, which this code never generates; proofs are read only through the authorized route.
@@ -79,7 +79,8 @@ app/Modules/Ledger/
   Queries/Balances.php                       debit-minus-credit balances
   Exceptions/UnbalancedJournalException.php
 app/Modules/Tenancy/
-  Enums/LeasePeriod.php                      (modify) months()
+  Enums/LeasePeriod.php                      (modify) months(), firstStartAfter(), isPeriodStart()
+  Enums/BillingStart.php                     lease_start | after_current_period
   Events/LeaseCreated.php
   Models/Lease.php                           (modify) terminated_on, billing_starts_on, clampToTerm(), lastDay()
   Actions/{CreateLease,EndLease}.php         (modify) billing start, termination date, overlap fix, event
@@ -1110,7 +1111,7 @@ git commit -m "feat(ledger): append-only double-entry ledger with balanced posti
 ### Task 3: Lease termination date, `billing_starts_on`, overlap fix, `LeaseCreated` event
 
 **Files:**
-- Create: `database/migrations/2026_12_08_000010_add_billing_dates_to_leases_table.php`, `app/Modules/Tenancy/Events/LeaseCreated.php`, `app/Modules/Tenancy/Http/Requests/EndLeaseRequest.php`, `tests/Feature/Tenancy/LeaseTerminationTest.php`
+- Create: `database/migrations/2026_12_08_000010_add_billing_dates_to_leases_table.php`, `app/Modules/Tenancy/Enums/BillingStart.php`, `app/Modules/Tenancy/Events/LeaseCreated.php`, `app/Modules/Tenancy/Http/Requests/EndLeaseRequest.php`, `tests/Feature/Tenancy/LeaseTerminationTest.php`
 - Modify: `app/Modules/Tenancy/Models/Lease.php`, `app/Modules/Tenancy/Enums/LeasePeriod.php`, `app/Modules/Tenancy/Actions/CreateLease.php`, `app/Modules/Tenancy/Actions/EndLease.php`, `app/Modules/Tenancy/Http/Requests/LeaseRequest.php`, `app/Modules/Tenancy/Http/Controllers/LeaseController.php`, `app/Modules/Tenancy/Http/Controllers/TenantController.php`, `database/factories/LeaseFactory.php`, `resources/js/components/confirm-action.tsx`, `resources/js/pages/tenants/show.tsx`, `resources/js/pages/leases/create.tsx`, `resources/js/types/portfolio.ts`, `tests/Feature/Tenancy/LeaseTest.php`, `tests/Feature/Tenancy/ManagerTenancyAccessTest.php`
 - Test: `tests/Feature/Tenancy/LeaseTerminationTest.php`, `tests/Feature/Tenancy`
 
@@ -1119,11 +1120,12 @@ git commit -m "feat(ledger): append-only double-entry ledger with balanced posti
 - Produces:
   - `leases.terminated_on` (date, nullable; tenant's last day when ended early) and `leases.billing_starts_on` (date, not null, `>= starts_on`).
   - `Lease::$terminated_on: ?CarbonImmutable`, `Lease::$billing_starts_on: CarbonImmutable`, `Lease::clampToTerm(CarbonImmutable): CarbonImmutable`, `Lease::lastDay(): CarbonImmutable` (`terminated_on ?? ends_on`).
-  - `LeasePeriod::months(): int` (12, 6, 3, 1).
+  - `LeasePeriod::months(): int` (12, 6, 3, 1); `LeasePeriod::firstStartAfter(CarbonImmutable $startsOn, CarbonImmutable $day): CarbonImmutable`; `LeasePeriod::isPeriodStart(CarbonImmutable $startsOn, CarbonImmutable $date): bool`.
+  - `enum BillingStart: string { LeaseStart='lease_start'; AfterCurrentPeriod='after_current_period'; label(): string; static options(): list<array{value: string, label: string}> }`
   - `App\Modules\Tenancy\Events\LeaseCreated { public readonly Lease $lease }`, dispatched inside the `CreateLease` transaction after save.
-  - `CreateLease::handle(Unit, Tenant, CarbonImmutable $startsOn, CarbonImmutable $endsOn, LeasePeriod, Money $rent, bool $pastPeriodsPaid = false): Lease`
+  - `CreateLease::handle(Unit, Tenant, CarbonImmutable $startsOn, CarbonImmutable $endsOn, LeasePeriod, Money $rent, BillingStart $billingStart = BillingStart::LeaseStart): Lease`
   - `EndLease::handle(Lease $lease, CarbonImmutable $lastDay): void` (throws `InvalidArgumentException` outside the term, `LogicException` when already ended)
-  - `POST leases/{lease}/end` accepts optional `terminated_on` (`Y-m-d`); `POST leases` accepts optional boolean `past_periods_paid`.
+  - `POST leases/{lease}/end` accepts optional `terminated_on` (`Y-m-d`); `POST leases` accepts optional `billing_start` (`lease_start` | `after_current_period`); `leases.create` gets a `billingStarts` options prop.
   - `ConfirmAction` accepts optional `children` (extra form fields rendered above the buttons).
   - tenants.show lease rows gain `terminated_on: string|null`, `default_last_day: string`.
 
@@ -1257,27 +1259,49 @@ class LeaseTerminationTest extends TestCase
             ->assertSessionHasErrors('starts_on');
     }
 
-    public function test_billing_start_follows_the_paid_option(): void
+    public function test_billing_start_is_a_period_boundary_computed_from_the_choice(): void
     {
+        $cases = [
+            // [starts_on, ends_on, period, billing_start, expected billing_starts_on]; today is 2027-01-15.
+            ['2026-07-01', '2027-06-30', 'monthly', null, '2026-07-01'],
+            ['2026-06-01', '2027-05-31', 'monthly', 'after_current_period', '2027-02-01'],
+            ['2026-12-15', '2027-12-14', 'monthly', 'after_current_period', '2027-02-15'],
+            ['2026-10-01', '2027-09-30', 'quarterly', 'after_current_period', '2027-04-01'],
+            ['2027-04-01', '2028-03-31', 'annual', 'after_current_period', '2027-04-01'],
+        ];
+
+        foreach ($cases as [$startsOn, $endsOn, $period, $choice, $expected]) {
+            $existing = $this->lease(['starts_on' => '2025-01-01', 'ends_on' => '2025-12-31', 'status' => LeaseStatus::Ended]);
+            $payload = ['starts_on' => $startsOn, 'ends_on' => $endsOn, 'period' => $period];
+            if ($choice !== null) {
+                $payload['billing_start'] = $choice;
+            }
+
+            $this->actingAs($existing->tenant->landlord->owner)
+                ->post(route('leases.store'), $this->payload($existing, $payload))
+                ->assertSessionHasNoErrors();
+
+            $lease = Lease::where('unit_id', $existing->unit_id)->where('starts_on', $startsOn)->firstOrFail();
+            $this->assertSame($expected, $lease->billing_starts_on->toDateString(), "{$startsOn} {$period} {$choice}");
+            $this->assertTrue($lease->period->isPeriodStart($lease->starts_on, $lease->billing_starts_on));
+        }
+
         $existing = $this->lease(['starts_on' => '2025-01-01', 'ends_on' => '2025-12-31', 'status' => LeaseStatus::Ended]);
-        $owner = $existing->tenant->landlord->owner;
+        $this->actingAs($existing->tenant->landlord->owner)
+            ->post(route('leases.store'), $this->payload($existing, ['billing_start' => '2027-01-15']))
+            ->assertSessionHasErrors('billing_start');
+    }
 
-        $this->actingAs($owner)->post(route('leases.store'), $this->payload($existing, [
-            'starts_on' => '2026-06-01', 'ends_on' => '2027-05-31', 'past_periods_paid' => '1',
-        ]))->assertSessionHasNoErrors();
-        $this->assertSame('2027-01-15', Lease::where('starts_on', '2026-06-01')->firstOrFail()->billing_starts_on->toDateString());
+    public function test_period_boundary_helpers(): void
+    {
+        $startsOn = \Carbon\CarbonImmutable::parse('2027-01-31');
 
-        $other = $this->lease(['starts_on' => '2025-01-01', 'ends_on' => '2025-12-31', 'status' => LeaseStatus::Ended]);
-        $this->actingAs($other->tenant->landlord->owner)->post(route('leases.store'), $this->payload($other, [
-            'starts_on' => '2026-07-01', 'ends_on' => '2027-06-30',
-        ]))->assertSessionHasNoErrors();
-        $this->assertSame('2026-07-01', Lease::where('starts_on', '2026-07-01')->firstOrFail()->billing_starts_on->toDateString());
-
-        $future = $this->lease(['starts_on' => '2025-01-01', 'ends_on' => '2025-12-31', 'status' => LeaseStatus::Ended]);
-        $this->actingAs($future->tenant->landlord->owner)->post(route('leases.store'), $this->payload($future, [
-            'starts_on' => '2027-04-01', 'ends_on' => '2028-03-31', 'past_periods_paid' => '1',
-        ]))->assertSessionHasNoErrors();
-        $this->assertSame('2027-04-01', Lease::where('starts_on', '2027-04-01')->firstOrFail()->billing_starts_on->toDateString());
+        $this->assertSame('2027-02-28', \App\Modules\Tenancy\Enums\LeasePeriod::Monthly->firstStartAfter($startsOn, \Carbon\CarbonImmutable::parse('2027-02-10'))->toDateString());
+        $this->assertSame('2027-03-31', \App\Modules\Tenancy\Enums\LeasePeriod::Monthly->firstStartAfter($startsOn, \Carbon\CarbonImmutable::parse('2027-02-28'))->toDateString());
+        $this->assertSame('2027-01-31', \App\Modules\Tenancy\Enums\LeasePeriod::Monthly->firstStartAfter($startsOn, \Carbon\CarbonImmutable::parse('2027-01-01'))->toDateString());
+        $this->assertTrue(\App\Modules\Tenancy\Enums\LeasePeriod::Monthly->isPeriodStart($startsOn, \Carbon\CarbonImmutable::parse('2027-04-30')));
+        $this->assertFalse(\App\Modules\Tenancy\Enums\LeasePeriod::Monthly->isPeriodStart($startsOn, \Carbon\CarbonImmutable::parse('2027-04-29')));
+        $this->assertFalse(\App\Modules\Tenancy\Enums\LeasePeriod::Annual->isPeriodStart($startsOn, \Carbon\CarbonImmutable::parse('2027-02-28')));
     }
 
     public function test_lease_created_event_is_dispatched(): void
@@ -1421,6 +1445,77 @@ In `app/Modules/Tenancy/Enums/LeasePeriod.php` add:
             self::Monthly => 1,
         };
     }
+
+    /**
+     * The first period start (counted from $startsOn, never drifting) strictly after $day.
+     */
+    public function firstStartAfter(CarbonImmutable $startsOn, CarbonImmutable $day): CarbonImmutable
+    {
+        $target = $day->toDateString();
+
+        for ($k = 0; $k < 1200; $k++) {
+            $start = $startsOn->addMonthsNoOverflow($k * $this->months());
+
+            if ($start->toDateString() > $target) {
+                return $start;
+            }
+        }
+
+        throw new LogicException('No period starts within 1200 periods of the lease start.');
+    }
+
+    /**
+     * Whether $date is the start of some period of a lease starting on $startsOn.
+     */
+    public function isPeriodStart(CarbonImmutable $startsOn, CarbonImmutable $date): bool
+    {
+        $target = $date->toDateString();
+
+        for ($k = 0; $k < 1200; $k++) {
+            $start = $startsOn->addMonthsNoOverflow($k * $this->months())->toDateString();
+
+            if ($start >= $target) {
+                return $start === $target;
+            }
+        }
+
+        return false;
+    }
+```
+
+(add `use Carbon\CarbonImmutable;` and `use LogicException;` to `LeasePeriod.php`).
+
+Create `app/Modules/Tenancy/Enums/BillingStart.php`:
+
+```php
+<?php
+
+namespace App\Modules\Tenancy\Enums;
+
+/**
+ * Where billing starts for a new lease. The date is always computed server-side and is a period boundary.
+ */
+enum BillingStart: string
+{
+    case LeaseStart = 'lease_start';
+    case AfterCurrentPeriod = 'after_current_period';
+
+    public function label(): string
+    {
+        return match ($this) {
+            self::LeaseStart => 'Bill from the lease start',
+            self::AfterCurrentPeriod => 'Tenant has paid for the current period',
+        };
+    }
+
+    /**
+     * @return list<array{value: string, label: string}>
+     */
+    public static function options(): array
+    {
+        return array_map(fn (self $start) => ['value' => $start->value, 'label' => $start->label()], self::cases());
+    }
+}
 ```
 
 In `app/Modules/Tenancy/Models/Lease.php` add to the class docblock (after `@property Carbon|null $ended_at`):
@@ -1542,6 +1637,7 @@ Replace `app/Modules/Tenancy/Actions/CreateLease.php`:
 namespace App\Modules\Tenancy\Actions;
 
 use App\Modules\Portfolio\Models\Unit;
+use App\Modules\Tenancy\Enums\BillingStart;
 use App\Modules\Tenancy\Enums\LeasePeriod;
 use App\Modules\Tenancy\Enums\LeaseStatus;
 use App\Modules\Tenancy\Events\LeaseCreated;
@@ -1553,12 +1649,13 @@ use App\Support\Money;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
+use LogicException;
 
 final class CreateLease
 {
     /**
-     * @param  bool  $pastPeriodsPaid  The tenant has paid every period that ended before today, so billing starts
-     *                                 from the period containing today (or the lease start, if later).
+     * @param  BillingStart  $billingStart  LeaseStart bills every period; AfterCurrentPeriod (the tenant has paid for
+     *                                      the current period) starts billing at the first period starting after today.
      */
     public function handle(
         Unit $unit,
@@ -1567,13 +1664,13 @@ final class CreateLease
         CarbonImmutable $endsOn,
         LeasePeriod $period,
         Money $rent,
-        bool $pastPeriodsPaid = false,
+        BillingStart $billingStart = BillingStart::LeaseStart,
     ): Lease {
         if ($unit->landlord_id !== $tenant->landlord_id) {
             throw new InvalidArgumentException('Unit and tenant belong to different landlords.');
         }
 
-        return DB::transaction(function () use ($unit, $tenant, $startsOn, $endsOn, $period, $rent, $pastPeriodsPaid) {
+        return DB::transaction(function () use ($unit, $tenant, $startsOn, $endsOn, $period, $rent, $billingStart) {
             // Serialize lease creation per unit.
             Unit::query()->whereKey($unit->id)->lockForUpdate()->firstOrFail();
 
@@ -1598,9 +1695,14 @@ final class CreateLease
             }
 
             $status = LeaseStatus::forDates($startsOn, $endsOn, $today);
-            $billingStartsOn = $pastPeriodsPaid && $today->toDateString() > $startsOn->toDateString()
-                ? CarbonImmutable::parse($today->toDateString())
-                : $startsOn;
+            $billingStartsOn = match ($billingStart) {
+                BillingStart::LeaseStart => $startsOn,
+                BillingStart::AfterCurrentPeriod => $period->firstStartAfter($startsOn, $today),
+            };
+
+            if (! $period->isPeriodStart($startsOn, $billingStartsOn)) {
+                throw new LogicException('Billing must start on a period boundary.');
+            }
 
             $lease = new Lease([
                 'starts_on' => $startsOn,
@@ -1705,15 +1807,16 @@ class EndLeaseRequest extends FormRequest
 }
 ```
 
-In `app/Modules/Tenancy/Http/Requests/LeaseRequest.php` add to `rules()`:
+In `app/Modules/Tenancy/Http/Requests/LeaseRequest.php` add `use App\Modules\Tenancy\Enums\BillingStart;` and add to `rules()`:
 
 ```php
-            'past_periods_paid' => ['sometimes', 'boolean'],
+            'billing_start' => ['sometimes', Rule::enum(BillingStart::class)],
 ```
 
 In `app/Modules/Tenancy/Http/Controllers/LeaseController.php`:
-- add `use App\Modules\Tenancy\Http\Requests\EndLeaseRequest;`
-- in `store()` pass the flag and audit the billing start:
+- add `use App\Modules\Tenancy\Http\Requests\EndLeaseRequest;` and `use App\Modules\Tenancy\Enums\BillingStart;`
+- in `create()` add `'billingStarts' => BillingStart::options(),` to the Inertia props
+- in `store()` pass the choice and audit the billing start:
 
 ```php
             $lease = $createLease->handle(
@@ -1723,7 +1826,7 @@ In `app/Modules/Tenancy/Http/Controllers/LeaseController.php`:
                 CarbonImmutable::parse($data['ends_on']),
                 LeasePeriod::from($data['period']),
                 Money::fromDecimal($data['rent'], $landlord->currency),
-                $request->boolean('past_periods_paid'),
+                $request->enum('billing_start', BillingStart::class) ?? BillingStart::LeaseStart,
             );
 ```
 
@@ -1970,22 +2073,36 @@ In `resources/js/pages/tenants/show.tsx`:
                                                     </ConfirmAction>
 ```
 
-In `resources/js/pages/leases/create.tsx` add, between the rent/period grid and the submit button:
+In `resources/js/pages/leases/create.tsx` add `billingStarts: Option[];` to `Props`, destructure `billingStarts`, and add, between the rent/period grid and the submit button:
 
 ```tsx
-                            <label className="flex items-start gap-2 text-sm">
-                                <input
-                                    type="checkbox"
-                                    name="past_periods_paid"
-                                    value="1"
-                                    className="mt-1"
-                                />
-                                <span>
-                                    The tenant has paid every rent period that
-                                    ended before today. Billing starts from the
-                                    current period.
-                                </span>
-                            </label>
+                            <fieldset className="grid gap-2">
+                                <legend className="mb-2 text-sm font-medium">
+                                    Billing
+                                </legend>
+                                {billingStarts.map((option) => (
+                                    <label
+                                        key={option.value}
+                                        className="flex items-center gap-2 text-sm"
+                                    >
+                                        <input
+                                            type="radio"
+                                            name="billing_start"
+                                            value={option.value}
+                                            defaultChecked={
+                                                option.value === 'lease_start'
+                                            }
+                                        />
+                                        {option.label}
+                                    </label>
+                                ))}
+                                <p className="text-sm text-muted-foreground">
+                                    If the tenant has paid for the current
+                                    period, the first invoice is for the next
+                                    period.
+                                </p>
+                                <InputError message={errors.billing_start} />
+                            </fieldset>
 ```
 
 - [ ] **Step 9: Regenerate routes and check the frontend**
@@ -2146,9 +2263,9 @@ class LeaseScheduleTest extends TestCase
         $this->assertCount(3, $this->periods($this->lease('2027-01-01', '2027-12-31', LeasePeriod::Monthly, ['terminated_on' => '2027-03-02'])));
     }
 
-    public function test_periods_that_end_before_billing_starts_are_skipped(): void
+    public function test_periods_that_start_before_billing_starts_are_skipped(): void
     {
-        $periods = $this->periods($this->lease('2027-01-01', '2027-12-31', LeasePeriod::Monthly, ['billing_starts_on' => '2027-03-15']));
+        $periods = $this->periods($this->lease('2027-01-01', '2027-12-31', LeasePeriod::Monthly, ['billing_starts_on' => '2027-03-01']));
 
         $this->assertCount(10, $periods);
         $this->assertSame(['2027-03-01', '2027-03-31'], $periods[0]);
@@ -2309,10 +2426,10 @@ class GenerateInvoicesTest extends TestCase
         $this->assertSame(1, Invoice::where('lease_id', $short->id)->count());
     }
 
-    public function test_billing_start_skips_periods_that_ended_before_it(): void
+    public function test_billing_start_skips_periods_that_start_before_it(): void
     {
         $lease = $this->lease([
-            'starts_on' => '2026-01-01', 'ends_on' => '2026-12-31', 'billing_starts_on' => '2026-06-10',
+            'starts_on' => '2026-01-01', 'ends_on' => '2026-12-31', 'billing_starts_on' => '2026-06-01',
             'period' => LeasePeriod::Monthly, 'status' => LeaseStatus::Ended,
         ]);
 
@@ -2335,13 +2452,13 @@ class GenerateInvoicesTest extends TestCase
         ], $extra);
 
         $this->actingAs($landlord->owner)->post(route('leases.store'), $payload($unitA))->assertSessionHasNoErrors();
-        $this->actingAs($landlord->owner)->post(route('leases.store'), $payload($unitB, ['past_periods_paid' => '1']))->assertSessionHasNoErrors();
+        $this->actingAs($landlord->owner)->post(route('leases.store'), $payload($unitB, ['billing_start' => 'after_current_period']))->assertSessionHasNoErrors();
 
         $leaseA = Lease::where('unit_id', $unitA->id)->firstOrFail();
         $leaseB = Lease::where('unit_id', $unitB->id)->firstOrFail();
         $this->assertSame(4, Invoice::where('lease_id', $leaseA->id)->count());
         $this->assertSame(
-            ['2027-01-01', '2027-02-01'],
+            ['2027-02-01'],
             Invoice::where('lease_id', $leaseB->id)->orderBy('period_start')->get()->map(fn (Invoice $i) => $i->period_start?->toDateString())->all(),
         );
     }
@@ -2827,8 +2944,8 @@ final class LeaseSchedule
     /**
      * Billable periods of the lease, in order. Period k starts at starts_on + k periods (computed from starts_on,
      * so month-end starts never drift) and ends the day before the next start, capped at ends_on. No period
-     * starts on or after the tenant's last day when ended early; periods ending before billing_starts_on are
-     * skipped.
+     * starts on or after the tenant's last day when ended early; periods starting before billing_starts_on (always
+     * a period boundary) are skipped.
      *
      * @return list<BillingPeriod>
      */
@@ -2853,7 +2970,7 @@ final class LeaseSchedule
                 $end = $lease->ends_on;
             }
 
-            if ($end->toDateString() < $billingStartsOn) {
+            if ($start->toDateString() < $billingStartsOn) {
                 continue;
             }
 
@@ -7390,7 +7507,7 @@ export default function LeasesShow({
                         )}
                         {lease.billing_starts_on !== lease.starts_on && (
                             <p className="text-sm text-muted-foreground">
-                                Billing starts with the period that includes{' '}
+                                Billing starts with the period from{' '}
                                 {lease.billing_starts_on}.
                             </p>
                         )}
@@ -8753,7 +8870,7 @@ php artisan migrate
 php artisan invoices:generate
 ```
 
-Then in the browser as a landlord: create a lease with the "paid every period that ended before today" box ticked, open the lease page from the tenant page, add dues, add a one-off charge, record a payment with a PDF proof, open the proof, reverse the payment with a reason, void an unpaid invoice, open Payments in the sidebar, filter and download the CSV. As the linked tenant: My homes, "Invoices and payments". Expected: balances on the lease page always equal unpaid invoices minus unused credit.
+Then in the browser as a landlord: create a lease with "Tenant has paid for the current period" selected (first invoice is for the next period), open the lease page from the tenant page, add dues, add a one-off charge, record a payment with a PDF proof, open the proof, reverse the payment with a reason, void an unpaid invoice, open Payments in the sidebar, filter and download the CSV. As the linked tenant: My homes, "Invoices and payments". Expected: balances on the lease page always equal unpaid invoices minus unused credit.
 
 - [ ] **Step 5: Commit**
 
