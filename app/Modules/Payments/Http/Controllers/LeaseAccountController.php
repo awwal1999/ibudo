@@ -9,6 +9,7 @@ use App\Modules\Payments\Actions\CancelLease;
 use App\Modules\Payments\Models\Payment;
 use App\Modules\Payments\Presenters\AccountRows;
 use App\Modules\Payments\Queries\LeaseAccountSummary;
+use App\Modules\Tenancy\Enums\LateFeeType;
 use App\Modules\Tenancy\Models\Lease;
 use App\Support\BusinessDate;
 use Illuminate\Support\Facades\Gate;
@@ -42,6 +43,7 @@ class LeaseAccountController extends Controller
                 'rent' => $lease->rent,
                 'status' => $lease->status->value,
                 'status_label' => $lease->statusLabel(),
+                'late_fee' => $lease->lateFee()->toProps($lease->rent->currency),
             ],
             'account' => $canViewPayments ? $summary->for($lease) : null,
             'invoices' => Invoice::query()
@@ -54,6 +56,7 @@ class LeaseAccountController extends Controller
                 ->map(fn (Invoice $invoice) => AccountRows::invoice(
                     $invoice->setRelation('lease', $lease),
                     Gate::allows('voidInvoice', $invoice),
+                    Gate::allows('waiveLateFee', $invoice),
                 ))
                 ->all(),
             'payments' => $canViewPayments
@@ -76,12 +79,14 @@ class LeaseAccountController extends Controller
                 ->get()
                 ->map(fn (ChargeTemplate $template) => AccountRows::template($template))
                 ->all(),
+            'late_fee_types' => LateFeeType::options(),
             'today' => BusinessDate::today()->toDateString(),
             'can' => [
                 'manage_charges' => $canManageCharges,
                 'record_payment' => $canRecord,
                 'view_payments' => $canViewPayments,
                 'cancel' => $canCancel,
+                'manage_late_fee' => Gate::allows('manageLateFee', $lease),
             ],
         ]);
     }

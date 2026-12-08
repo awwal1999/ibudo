@@ -2,6 +2,7 @@
 
 namespace App\Modules\Payments\Presenters;
 
+use App\Modules\Billing\Enums\InvoiceLineType;
 use App\Modules\Billing\Enums\InvoiceStatus;
 use App\Modules\Billing\Models\ChargeTemplate;
 use App\Modules\Billing\Models\Invoice;
@@ -16,9 +17,11 @@ use App\Support\Money;
 final class AccountRows
 {
     /**
+     * @param  bool  $canManage  void permission for this invoice (row policy)
+     * @param  bool  $canWaive  late-fee waive permission for this invoice (row policy)
      * @return array<string, mixed>
      */
-    public static function invoice(Invoice $invoice, bool $canManage): array
+    public static function invoice(Invoice $invoice, bool $canManage, bool $canWaive = false): array
     {
         $void = $invoice->status === InvoiceStatus::Void;
 
@@ -40,6 +43,12 @@ final class AccountRows
                 'name' => $line->name,
                 'amount' => $line->amount,
                 'paid_amount' => $line->paid_amount,
+                'waived' => $line->isWaived(),
+                'can_waive' => $canWaive
+                    && ! $void
+                    && $line->type === InvoiceLineType::LateFee
+                    && ! $line->isWaived()
+                    && $line->paid_amount->isZero(),
             ])->values()->all(),
             'can_void' => $canManage && ! $void && $invoice->paid_amount->isZero(),
         ];

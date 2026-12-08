@@ -2,6 +2,7 @@ import { Form, Head } from '@inertiajs/react';
 import { useState } from 'react';
 import Heading from '@/components/heading';
 import InputError from '@/components/input-error';
+import LateFeeFields from '@/components/late-fee-fields';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -14,6 +15,8 @@ type Props = {
     tenants: SelectOption[];
     periods: Option[];
     billingStarts: Option[];
+    lateFeeTypes: Option[];
+    canSetLateFee: boolean;
     today: string;
     selectedUnitId: number | null;
     selectedTenantId: number | null;
@@ -26,6 +29,8 @@ export default function LeasesCreate({
     tenants,
     periods,
     billingStarts,
+    lateFeeTypes,
+    canSetLateFee,
     today,
     selectedUnitId,
     selectedTenantId,
@@ -176,6 +181,18 @@ export default function LeasesCreate({
                                 </fieldset>
                             )}
                             <InputError message={errors.billing_start} />
+                            {canSetLateFee && (
+                                <fieldset className="grid gap-2">
+                                    <legend className="mb-2 text-sm font-medium">
+                                        Late fee (optional)
+                                    </legend>
+                                    <LateFeeFields
+                                        types={lateFeeTypes}
+                                        errors={errors}
+                                        idPrefix="new-lease-late-fee"
+                                    />
+                                </fieldset>
+                            )}
                             <Button disabled={processing}>Create lease</Button>
                         </>
                     )}

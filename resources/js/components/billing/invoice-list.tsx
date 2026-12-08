@@ -2,14 +2,19 @@ import type { ReactNode } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { invoiceStatusVariant } from '@/lib/billing';
 import { formatMoney } from '@/lib/money';
-import type { InvoiceRow } from '@/types';
+import type { InvoiceLineRow, InvoiceRow } from '@/types';
 
 type Props = {
     invoices: InvoiceRow[];
     renderActions?: (invoice: InvoiceRow) => ReactNode;
+    renderLineActions?: (line: InvoiceLineRow) => ReactNode;
 };
 
-export default function InvoiceList({ invoices, renderActions }: Props) {
+export default function InvoiceList({
+    invoices,
+    renderActions,
+    renderLineActions,
+}: Props) {
     if (invoices.length === 0) {
         return (
             <p className="text-sm text-muted-foreground">No invoices yet.</p>
@@ -44,11 +49,29 @@ export default function InvoiceList({ invoices, renderActions }: Props) {
                                         {invoice.period_end}
                                     </div>
                                 )}
-                                <ul className="text-muted-foreground">
+                                <ul className="space-y-1 text-muted-foreground">
                                     {invoice.lines.map((line) => (
-                                        <li key={line.id}>
-                                            {line.name}:{' '}
-                                            {formatMoney(line.amount)}
+                                        <li
+                                            key={line.id}
+                                            className="flex flex-wrap items-center gap-2"
+                                            data-test={`line-${line.id}`}
+                                        >
+                                            <span
+                                                className={
+                                                    line.waived
+                                                        ? 'line-through'
+                                                        : undefined
+                                                }
+                                            >
+                                                {line.name}:{' '}
+                                                {formatMoney(line.amount)}
+                                            </span>
+                                            {line.waived && (
+                                                <Badge variant="outline">
+                                                    Waived
+                                                </Badge>
+                                            )}
+                                            {renderLineActions?.(line)}
                                         </li>
                                     ))}
                                 </ul>

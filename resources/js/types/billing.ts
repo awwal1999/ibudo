@@ -14,6 +14,8 @@ export type InvoiceLineRow = {
     name: string;
     amount: Money;
     paid_amount: Money;
+    waived: boolean;
+    can_waive: boolean;
 };
 
 export type InvoiceRow = {
@@ -75,6 +77,7 @@ export type LeaseDetail = {
     rent: Money;
     status: 'upcoming' | 'active' | 'ended';
     status_label: string;
+    late_fee: LateFeeSettings;
 };
 
 export type PaymentListRow = PaymentRow & {
@@ -91,4 +94,16 @@ export type Paginated<T> = {
     total: number;
     prev_page_url: string | null;
     next_page_url: string | null;
+};
+
+export type LateFeeType = 'none' | 'flat' | 'percent';
+
+export type LateFeeSettings = {
+    type: LateFeeType;
+    type_label: string;
+    amount: Money | null;
+    amount_input: string | null;
+    percent: string | null;
+    grace_days: number;
+    recurring: boolean;
 };
