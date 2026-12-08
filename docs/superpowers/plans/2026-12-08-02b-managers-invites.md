@@ -4567,7 +4567,7 @@ git commit -m "feat(tenancy): scope-aware tenants and leases for managers with a
   - `interface InviteHandler { describe(Invite $invite): string; accept(Invite $invite, User $user): void; }`
   - `InviteHandlers` (singleton): `register(Role $role, class-string<InviteHandler> $handler): void`, `for(Role $role): InviteHandler` (throws `LogicException` if none)
   - `InviteService`: `const TTL_DAYS = 7`, `const TOKEN_LENGTH = 48`, `create(User $inviter, int $landlordId, Role $role, string $phone, ?string $email = null, ?string $targetType = null, ?int $targetId = null, array<string, mixed> $payload = []): Invite` (revokes previous open invites first: for a target, every open invite of the same landlord/role/target whatever the phone; without a target, open invites of the same landlord/role/phone; sends SMS with `url('/invites/{token}')`), `resend(Invite $invite): Invite` (rotates token, resets expiry, sends SMS), `revoke(Invite $invite): void`, `findByToken(string $token): ?Invite`
-  - `AcceptInvite::handle(Invite $invite, User $user): Invite` (transactional, row-locked; idempotent for the same user; throws `InviteUnavailableException` (used/revoked/expired, non-invitable role `This invite cannot be accepted.`, or handler refusal) or `InvitePhoneMismatchException`; assigns the invited role if missing (the only place an invited role is granted); calls the role's handler; sets `accepted_at`/`accepted_user_id`)
+  - `AcceptInvite::handle(Invite $invite, string $token, User $user): Invite` (re-checks the token hash under the row lock) (transactional, row-locked; idempotent for the same user; throws `InviteUnavailableException` (used/revoked/expired, non-invitable role `This invite cannot be accepted.`, or handler refusal) or `InvitePhoneMismatchException`; assigns the invited role if missing (the only place an invited role is granted); calls the role's handler; sets `accepted_at`/`accepted_user_id`)
   - `InviteUnavailableException::forStatus(InviteStatus): self` messages: `This invite has already been used.`, `This invite was cancelled.`, `This invite has expired. Ask for a new one.`; `InvitePhoneMismatchException` message `This invite was sent to a different phone number. Sign in with the number that received the SMS.`
   - SMS text: `"{inviter name} invited you to {handler description} on Ibudo. Open {url} within 7 days."`
   - Test helpers: `FakeSmsProvider::lastInviteTokenFor(string $phone): ?string`; `Tests\Fakes\FakeInviteHandler` (`describe()` returns `test the invite flow`, records `$accepted`, throws `InviteUnavailableException($failWith)` when `$failWith` set)
@@ -5719,7 +5719,7 @@ class InviteController extends Controller
         }
 
         try {
-            $accepted = $accept->handle($invite, $user);
+            $accepted = $accept->handle($invite, $token, $user);
         } catch (InviteUnavailableException|InvitePhoneMismatchException $e) {
             return back()->withErrors(['invite' => $e->getMessage()]);
         }
@@ -6404,13 +6404,14 @@ class ManagerManagementTest extends TestCase
             'landlord_id' => $landlord->id,
             'inviter_user_id' => $landlord->owner_user_id,
             'phone' => $landlord->owner->phone,
+            'token_hash' => Invite::hashToken('owner-self-invite-token'),
             'payload' => ['scope' => 'all', 'property_ids' => [], 'permissions' => []],
         ]);
 
         $this->expectException(InviteUnavailableException::class);
         $this->expectExceptionMessage('You cannot be a manager of your own account.');
 
-        app(AcceptInvite::class)->handle($invite, $landlord->owner);
+        app(AcceptInvite::class)->handle($invite, 'owner-self-invite-token', $landlord->owner);
     }
 }
 ```
@@ -7824,26 +7825,26 @@ class TenantLinkingTest extends TestCase
     {
         [$landlord, $tenant] = $this->offlineTenantWithLease();
         $user = User::factory()->create(['phone' => self::PHONE]);
-        $this->inviteFor($tenant, $landlord->owner);
+        $token = $this->inviteFor($tenant, $landlord->owner);
         $tenant->forceFill(['phone' => '+2348059990000'])->save();
 
         $this->expectException(InviteUnavailableException::class);
         $this->expectExceptionMessage('This invite is no longer valid.');
 
-        app(AcceptInvite::class)->handle(Invite::query()->firstOrFail(), $user);
+        app(AcceptInvite::class)->handle(Invite::query()->firstOrFail(), $token, $user);
     }
 
     public function test_tenant_record_linked_to_another_account_refuses_the_invite(): void
     {
         [$landlord, $tenant] = $this->offlineTenantWithLease();
         $user = User::factory()->create(['phone' => self::PHONE]);
-        $this->inviteFor($tenant, $landlord->owner);
+        $token = $this->inviteFor($tenant, $landlord->owner);
         $tenant->forceFill(['user_id' => User::factory()->create()->id])->save();
 
         $this->expectException(InviteUnavailableException::class);
         $this->expectExceptionMessage('This tenant record is already linked to another account.');
 
-        app(AcceptInvite::class)->handle(Invite::query()->firstOrFail(), $user);
+        app(AcceptInvite::class)->handle(Invite::query()->firstOrFail(), $token, $user);
     }
 }
 ```
