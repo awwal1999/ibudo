@@ -65,17 +65,10 @@ final class RecordOfflinePayment
             $payment = DB::transaction(function () use ($lease, $amount, $paidOn, $note, $path, $recordedBy, $idempotencyKey): Payment {
                 $locked = Lease::query()->whereKey($lease->id)->lockForUpdate()->firstOrFail();
 
-                // Re-checked under the lock: a cancel may have committed after the policy check.
-                if ($locked->isCancelled()) {
-                    throw new LogicException('This lease was cancelled.');
-                }
-
                 // The lease lock serializes a double submit, so the second request sees the first one's row.
+                // Checked before the cancel guard so a retry after a cancel still replays.
                 if ($idempotencyKey !== null) {
-                    $existing = Payment::query()
-                        ->where('landlord_id', $locked->landlord_id)
-                        ->where('idempotency_key', $idempotencyKey)
-                        ->first();
+                    $existing = $this->findByKey($locked->landlord_id, $idempotencyKey);
 
                     if ($existing !== null) {
                         if ($existing->lease_id !== $locked->id) {
@@ -84,6 +77,11 @@ final class RecordOfflinePayment
 
                         return $existing;
                     }
+                }
+
+                // Re-checked under the lock: a cancel may have committed after the policy check.
+                if ($locked->isCancelled()) {
+                    throw new LogicException('This lease was cancelled.');
                 }
 
                 $payment = new Payment;
@@ -116,8 +114,17 @@ final class RecordOfflinePayment
             }
 
             // Same key posted to two leases at once: the lease locks do not serialize them, the unique index does.
+            // Only the key index counts: anything else is a different failure and is rethrown.
             if ($e instanceof UniqueConstraintViolationException && $idempotencyKey !== null) {
-                throw new IdempotencyKeyConflict;
+                $winner = $this->findByKey($lease->landlord_id, $idempotencyKey);
+
+                if ($winner !== null) {
+                    if ($winner->lease_id !== $lease->id) {
+                        throw new IdempotencyKeyConflict;
+                    }
+
+                    return $winner;
+                }
             }
 
             throw $e;
@@ -128,5 +135,10 @@ final class RecordOfflinePayment
         }
 
         return $payment;
+    }
+
+    private function findByKey(int $landlordId, string $key): ?Payment
+    {
+        return Payment::query()->where('landlord_id', $landlordId)->where('idempotency_key', $key)->first();
     }
 }
