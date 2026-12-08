@@ -3,6 +3,7 @@
 namespace App\Modules\Billing;
 
 use App\Modules\Billing\Console\GenerateInvoicesCommand;
+use App\Modules\Billing\Console\MarkOverdueInvoicesCommand;
 use App\Modules\Billing\Listeners\GenerateInvoicesForNewLease;
 use App\Modules\Billing\Models\ChargeTemplate;
 use App\Modules\Billing\Models\Invoice;
@@ -29,7 +30,7 @@ class BillingServiceProvider extends ServiceProvider
         Event::listen(LeaseCreated::class, GenerateInvoicesForNewLease::class);
 
         if ($this->app->runningInConsole()) {
-            $this->commands([GenerateInvoicesCommand::class]);
+            $this->commands([GenerateInvoicesCommand::class, MarkOverdueInvoicesCommand::class]);
         }
 
         Route::middleware(PortfolioServiceProvider::LANDLORD_MIDDLEWARE)->group(__DIR__.'/routes.php');
