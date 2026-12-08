@@ -91,7 +91,7 @@ class LeaseTest extends TestCase
             'starts_on' => '2026-01-01', 'ends_on' => '2026-12-31',
         ]))->assertSessionHasNoErrors();
         $this->actingAs($owner)->post(route('leases.store'), $this->payload($unit, $tenant, [
-            'starts_on' => '2027-01-15', 'ends_on' => '2028-01-14',
+            'starts_on' => '2027-02-01', 'ends_on' => '2028-01-31',
         ]))->assertSessionHasNoErrors();
 
         $this->assertSame(
