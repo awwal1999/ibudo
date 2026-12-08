@@ -84,4 +84,17 @@ class TenantLeasePageTest extends TestCase
         $this->actingAs($otherTenant)->get(route('tenant.leases.show', $lease))->assertNotFound();
         $this->actingAs($lease->tenant->landlord->owner)->get(route('tenant.leases.show', $lease))->assertForbidden();
     }
+
+    public function test_an_early_last_day_shows_as_the_end_date_like_my_homes(): void
+    {
+        [$user, $lease] = $this->linkedLease();
+        $lease->forceFill(['terminated_on' => '2027-03-31'])->save();
+
+        $this->actingAs($user)->get(route('tenant.leases.show', $lease))
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('home.ends_on', '2027-03-31')
+                ->missing('home.terminated_on'));
+        $this->actingAs($user)->get(route('tenant.homes'))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('homes.0.ends_on', '2027-03-31'));
+    }
 }

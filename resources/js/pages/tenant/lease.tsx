@@ -8,7 +8,7 @@ import { homes as homesRoute } from '@/routes/tenant';
 import type { Home, InvoiceRow, LeaseAccount, PaymentRow } from '@/types';
 
 type Props = {
-    home: Home & { terminated_on: string | null };
+    home: Home;
     account: LeaseAccount;
     invoices: InvoiceRow[];
     payments: PaymentRow[];
@@ -34,7 +34,7 @@ export default function TenantLease({
                     <p className="text-sm text-muted-foreground">
                         {home.cancelled
                             ? 'Cancelled by your landlord.'
-                            : `${home.starts_on} to ${home.ends_on}${home.terminated_on ? `. Your last day: ${home.terminated_on}` : ''}`}
+                            : `${home.starts_on} to ${home.ends_on}`}
                     </p>
                 </div>
 

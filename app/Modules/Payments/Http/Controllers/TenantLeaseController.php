@@ -37,8 +37,8 @@ class TenantLeaseController extends Controller
                 'property_address' => $lease->unit->property->address,
                 'unit_label' => $lease->unit->label,
                 'starts_on' => $lease->starts_on->toDateString(),
-                'ends_on' => $lease->ends_on->toDateString(),
-                'terminated_on' => $lease->terminated_on?->toDateString(),
+                // The tenant's last day, same as My homes.
+                'ends_on' => $lease->lastDay()->toDateString(),
                 'cancelled' => $lease->isCancelled(),
                 'rent' => $lease->rent,
                 'period_label' => $lease->period->label(),
