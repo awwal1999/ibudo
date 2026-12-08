@@ -14,9 +14,16 @@ class ModuleBoundaryTest extends TestCase
      */
     public static function boundaries(): array
     {
+        $money = ['App\\Modules\\Ledger', 'App\\Modules\\Billing', 'App\\Modules\\Payments'];
+
         return [
-            'Portfolio does not import Tenancy' => ['Portfolio', ['App\\Modules\\Tenancy']],
-            'Identity does not import Portfolio or Tenancy' => ['Identity', ['App\\Modules\\Portfolio', 'App\\Modules\\Tenancy']],
+            'Portfolio does not import Tenancy or money modules' => ['Portfolio', ['App\\Modules\\Tenancy', ...$money]],
+            'Identity does not import Portfolio, Tenancy or money modules' => ['Identity', ['App\\Modules\\Portfolio', 'App\\Modules\\Tenancy', ...$money]],
+            'Tenancy does not import money modules' => ['Tenancy', $money],
+            'Ledger imports no other module' => ['Ledger', [
+                'App\\Modules\\Identity', 'App\\Modules\\Portfolio', 'App\\Modules\\Tenancy',
+                'App\\Modules\\Billing', 'App\\Modules\\Payments', 'App\\Modules\\Admin',
+            ]],
         ];
     }
 
