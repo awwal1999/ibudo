@@ -4,7 +4,7 @@
 
 **Goal:** Unpaid invoices past their due date read `overdue` everywhere and stay correct on every write; a daily job marks them and adds per-lease late fees (off by default) that landlords can waive; every payment outcome is kept as a tenant payment event shown on the tenant page; the landlord dashboard shows expected vs collected (month, year) and the overdue list.
 
-**Architecture:** No new modules. `Tenancy` owns the lease late-fee settings (columns, `LateFeeType`, `LateFeeSettings`, the edit endpoint) and a `TenantPaymentHistory` contract it renders on the tenant page. `Billing` (may import `Tenancy`, `Ledger`) owns the one status rule (`InvoiceStatus::for`), late-fee lines, the daily `invoices:mark-overdue` job (`ProcessOverdueInvoices`), waiving, and dispatches `Billing\Events\InvoicesBecameOverdue`. `Payments` (may import `Billing`, `Ledger`, `Tenancy`) owns `tenant_payment_events` (written from allocation, reversal and an `InvoicesBecameOverdue` listener), binds the `TenantPaymentHistory` contract, and owns `CollectionsOverview` for the dashboard.
+**Architecture:** No new modules. `Tenancy` owns the lease late-fee settings (columns, `LateFeeType`, `LateFeeSettings`, the edit endpoint) and a `TenantPaymentHistory` contract it renders on the tenant page. `Billing` (may import `Tenancy`, `Ledger`) owns the one status rule (`InvoiceStatus::for`), late-fee lines, the daily `invoices:mark-overdue` job (`ProcessOverdueInvoices`), waiving, and dispatches `Billing\Events\OverdueInvoicesFound`. `Payments` (may import `Billing`, `Ledger`, `Tenancy`) owns `tenant_payment_events` (written from allocation, reversal and an `OverdueInvoicesFound` listener), binds the `TenantPaymentHistory` contract, and owns `CollectionsOverview` for the dashboard.
 
 **Tech Stack:** Laravel 13, PHP 8.4, Postgres 17, Inertia 3 + React 19 + TypeScript, Wayfinder, shadcn/ui, PHPUnit 12, Larastan level 7, Pint, vite-plus (oxlint/oxfmt).
 
@@ -16,11 +16,11 @@ Implemented now as described; each is isolated so a different answer changes one
 
 1. **Overdue rule.** An invoice (period or one-off, not void) is `overdue` when today (Lagos) is after `due_on` and `paid_amount < total`. Partly paid and past due is `overdue` (progress stays visible through `paid_amount`). One status function, `InvoiceStatus::for(paid, total, due_on, today)`, is used at issue (`IssueInvoice`), on every `paid_amount` change (`Invoice::syncPaid()` from allocation and reversal), on every total change (late fee, waive) and by the daily job, so paying an overdue invoice makes it `paid` and a reversal on a past-due invoice makes it `overdue` again. Overdue counts as open everywhere money is expected (`InvoiceStatus::unpaidValues()`): allocation, outstanding sums, void (still only when `paid_amount = 0`). Isolated in `InvoiceStatus::for()` and `InvoiceStatus::unpaidValues()`.
 2. **Late-fee settings live on the lease.** `late_fee_type` (`none`/`flat`/`percent`, default `none`), `late_fee_value` (kobo for flat, basis points for percent, null for none), `late_fee_grace_days` (0..60, default 0), `late_fee_recurring` (default false). Off by default, no platform default amount (Margaret owes defaults; until then the landlord types them). Set on lease creation (optional section, needs `charges.manage` on top of the lease-create permissions) and changed later on the lease account page by the owner or a manager with `leases.manage` + `charges.manage` (+ `tenants.view`, in scope). Changes are forward only (issued fees never change) and audited as `lease.late_fee_changed` with before/after. Percent is typed as a percentage with up to 2 decimals (5.25) and stored as basis points (525), max 100%. Flat goes through `MoneyAmount`. Isolated in `LateFeeSettings`, `LateFeeRules`, `LeasePolicy::manageLateFee`.
-3. **When a late fee applies.** Period invoices only (never one-off charges). First fee when today > `due_on + grace_days` and the invoice is still unpaid. Flat = the value; percent = round-half-up(bps x unpaid non-late-fee amount / 10000) at that moment, minimum 1 kobo, skipped when nothing but late fees is unpaid. Added as a `late_fee` line on the same invoice (total grows; Dr receivable / Cr payable journal referencing the invoice), audited as `invoice.late_fee_applied` with no actor (system). Isolated in `LateFeeRule`.
+3. **When a late fee applies.** Period invoices only (never one-off charges). First fee when today > `due_on + grace_days` and the invoice is still unpaid. Flat = the value; percent = round-half-up(bps x unpaid non-late-fee amount / 10000) at that moment, minimum 1 kobo. No fee of either type while nothing but late fees is unpaid (no fees on fees). Added as a `late_fee` line on the same invoice (total grows; Dr receivable / Cr payable journal referencing the invoice), audited as `invoice.late_fee_applied` with no actor (system). Isolated in `LateFeeRule`.
 4. **Recurring late fees.** With `late_fee_recurring`, fee n (n >= 1) applies when today > (`due_on + grace_days`) shifted by (n - 1) lease periods via `addMonthsNoOverflow` from that anchor (no drift). One fee per step, idempotent through `invoice_lines.late_fee_seq` and the partial unique index `(invoice_id, late_fee_seq) WHERE type = 'late_fee'`. A missed day (job down) catches up every due step at once. Settings are read when the fee is applied. Isolated in `LateFeeRule::stepsDue()`.
 5. **Late fees stop** when the invoice is paid or void, or the lease is cancelled. An ended (not cancelled) lease keeps accruing on its unpaid invoices (arrears). Isolated in `ProcessOverdueInvoices`.
 6. **Waiving a late fee is a write-off rule.** The owner, or a manager with `charges.manage` (+ `tenants.view`, in scope), may waive one unpaid late-fee line: mirror journal (Dr payable / Cr receivable), `waived_at`/`waived_by_user_id` on the line, invoice total reduced, status recomputed, audited as `invoice.late_fee_waived`. Refused when the line itself has money applied ("Payments are applied to this late fee. Reverse a payment first."); this is stricter than "invoice paid_amount <= new total" and implies it, because allocation pays rent and dues before late fees and a paid fee line cannot lose its allocations without a reversal. A waived step is never applied again (its `late_fee_seq` row stays). Isolated in `WaiveLateFee` and `InvoicePolicy::waiveLateFee`.
-7. **Tenant payment events.** `tenant_payment_events` rows are written by Payments: `overdue` once per invoice (non-reversed) when the daily job or a reversal finds it overdue (amount = still owed, `days_late` = today - due_on); `partial` for every share of a payment that leaves the invoice unpaid; `on_time`/`late` for the share that completes the invoice (`days_late = max(0, paid_on - due_on)`; on time when `paid_on <= due_on`). Reversing a payment sets `reversed_at` on its events; rows are never deleted or otherwise changed (Postgres trigger + model guard). The tenant page shows on-time count, late count, average days late and the last 12 events. Placement: the table and every writer live in `Payments` because allocation and reversal live there and the row references `payments`; Billing's daily job never imports Payments, it dispatches `Billing\Events\InvoicesBecameOverdue` and the Payments listener `RecordOverdueEvents` writes the rows (same pattern as `InvoicesIssued`). Isolated in `Payments\History\PaymentHistory`.
+7. **Tenant payment events.** `tenant_payment_events` rows are written by Payments: `overdue` once per invoice (non-reversed) when the daily job or a reversal finds it overdue (amount = still owed, `days_late` = today - due_on); `partial` for every share of a payment that leaves the invoice unpaid; `on_time`/`late` for the share that completes the invoice (`days_late = max(0, paid_on - due_on)`; on time when `paid_on <= due_on`). Reversing a payment sets `reversed_at` on its events, and an `on_time` completion sets `reversed_at` on the invoice's live `overdue` event (it was paid on time, only recorded late); rows are never deleted or otherwise changed (Postgres trigger + model guard). The tenant page shows on-time count, late count, average days late and the last 12 events. Placement: the table and every writer live in `Payments` because allocation and reversal live there and the row references `payments`; Billing's daily job never imports Payments, it dispatches `Billing\Events\OverdueInvoicesFound` and the Payments listener `RecordOverdueEvents` writes the rows (same pattern as `InvoicesIssued`). Isolated in `Payments\History\PaymentHistory`.
 8. **Dashboard numbers.** For the current landlord, shown to the owner and to managers with `payments.view` (+ `tenants.view`, the payments list rule), scoped to their properties: expected this month = totals of non-void invoices with `due_on` in the current Lagos month; collected this month = succeeded payments with `paid_on` in the month (reversed payments excluded); the same for the current year; overdue total and count of leases, and the 10 leases with the oldest overdue invoice (tenant, unit, property, still owed, days late, link to the lease account page). Vacant units already come from `LandlordOverview`. One currency (the landlord's, NGN). Managers without `payments.view` see the existing dashboard only. Isolated in `Payments\Queries\CollectionsOverview`.
 
 ## Global Constraints
@@ -37,7 +37,7 @@ Implemented now as described; each is isolated so a different answer changes one
 - Void: allowed for the owner or a manager with `charges.manage` (plus `tenants.view` and property scope), only when `paid_amount = 0` (overdue invoices included). Reverse: only `succeeded` payments, reason required; allocations deleted, payment events marked reversed, then allocation re-run.
 - Permissions: no new permission keys. Late-fee settings need `tenants.view` + `leases.manage` + `charges.manage` (same as cancel); waive needs `tenants.view` + `charges.manage` (same as void); payment history and dashboard money need `tenants.view` + `payments.view`. Policies check permissions AND property scope; owners pass every check.
 - Authorization before validation: FormRequests `authorize()` via the policy, and controllers call `Gate::authorize`. Out-of-scope or foreign records return 403 (policy); tenant-side foreign leases return 404.
-- Audit: every Billing/Payments money write is recorded with `AuditLogger::record($action, $subject, $before, $after, $landlordId)` for owners and managers alike. New actions: `lease.late_fee_changed` (Tenancy, `AuditLogger`, money setting, owners too), `invoice.late_fee_applied` (system, actor null, written inside the job transaction), `invoice.late_fee_waived`. Lease creation stays on `ManagerAudit` (`lease.created`, now with a `late_fee` key in `after`).
+- Audit: every Billing/Payments money write is recorded with `AuditLogger::record($action, $subject, $before, $after, $landlordId)` for owners and managers alike. New actions: `lease.late_fee_changed` (Tenancy, `AuditLogger`, money setting, owners too; also written at lease creation when a late fee is set), `invoice.late_fee_applied` (system, actor null, written inside the job transaction), `invoice.late_fee_waived`. Lease creation stays on `ManagerAudit` (`lease.created`, now with a `late_fee` key in `after`).
 - Per-row actions on the lease account page come from row policies: each invoice's `can_void` is `Gate::allows('voidInvoice', $invoice)`, each late-fee line's `can_waive` is `Gate::allows('waiveLateFee', $invoice)` plus unpaid, not waived, invoice not void; tenant pages always pass `false`.
 - Stale-tab guard (main, PR #5): `resources/js/hooks/use-landlord-header.ts` adds `X-Landlord-Id` to every non-GET Inertia visit and `ResolveCurrentLandlord::HEADER` redirects to the dashboard with an error toast on mismatch. The two new write routes (`leases.late-fee.update`, `invoice-lines.waive`) are landlord-context routes submitted through Inertia `<Form>`, so they are covered with no per-form work.
 - Landlord routes use `PortfolioServiceProvider::LANDLORD_MIDDLEWARE`; tenant routes use `TenancyServiceProvider::TENANT_MIDDLEWARE` and are scoped strictly by `tenants.user_id`.
@@ -51,11 +51,13 @@ Implemented now as described; each is isolated so a different answer changes one
 
 - **Status lag until 00:15:** writes always recompute the status, but an invoice nobody touched since midnight keeps reading `open`/`partially_paid` until `invoices:mark-overdue` runs. The dashboard computes overdue from `due_on` (no lag); the invariant suite tolerates the lag.
 - **Turning late fees on for an old debt catches up:** settings are read at application time, so enabling a recurring fee on a lease whose invoice is 5 periods overdue adds 5 fees on the next run. The settings dialog says so; the landlord can waive. Pending Margaret (decision 4).
-- **Events record what happened at allocation time:** reversing payment A does not rewrite payment B's `late`/`on_time` event on the same invoice, so an invoice re-completed after a reversal can carry two completing events. Counts are history, not balances.
+- **Events record what happened at allocation time (except on-time completions, which clear the overdue flag):** reversing payment A does not rewrite payment B's `late`/`on_time` event on the same invoice, so an invoice re-completed after a reversal can carry two completing events. Counts are history, not balances.
 - **Overdue events of later-voided invoices stay** (the invoice was overdue then). Billing's void path cannot touch Payments' table.
 - **Waiving the last unpaid amount settles the invoice without a payment event** (no payment completed it).
 - **Percent fees and int64:** bps (<= 10,000) x unpaid amount stays below int64 because typed amounts are capped at `Money::MAX_INPUT_AMOUNT` (3a); an invoice with more than ~9 maximum-size lines could overflow. Not reachable through the UI.
 - **Late-fee audit inside the job transaction, other audits after the write** (3a pattern, Phase 8 item).
+- **No backfill of 3a data:** 3a is not in production, so existing allocations get no payment events and invoices already past due get their overdue event (with a large `days_late`) on the first 00:15 run. Statuses correct themselves on that run.
+- **Double-clicked waive (review M8, not changed):** the second request is correctly refused with "This late fee is already waived." after the success toast; the Inertia form is disabled while processing, so this needs a deliberate double submit. No idempotency key added.
 - **Currency is NGN everywhere** (dashboard filters on the landlord currency; mixed currencies out of scope).
 
 ## Deferred
@@ -95,7 +97,7 @@ app/Modules/Billing/
   Actions/IssueInvoice.php                   (modify) status from InvoiceStatus::for()
   LateFees/LateFeeRule.php                   which steps are due, fee amount
   Actions/{AddLateFee,ProcessOverdueInvoices,WaiveLateFee}.php
-  Events/InvoicesBecameOverdue.php
+  Events/OverdueInvoicesFound.php
   Console/MarkOverdueInvoicesCommand.php
   Exceptions/LateFeeNotWaivableException.php
   Policies/InvoicePolicy.php                 (modify) waiveLateFee()
@@ -155,7 +157,7 @@ tests/Feature/RouteInventoryTest.php         (modify)
 
 **Files:**
 - Create: `tests/Unit/Billing/InvoiceStatusTest.php`, `tests/Feature/Billing/OverdueStatusTest.php`
-- Modify: `app/Modules/Billing/Enums/InvoiceStatus.php`, `app/Modules/Billing/Models/Invoice.php`, `app/Modules/Billing/Actions/IssueInvoice.php`, `app/Modules/Payments/Allocation/AllocateLeasePayments.php`, `app/Modules/Payments/Queries/LeaseAccountSummary.php`, `tests/Concerns/AssertsLedgerInvariants.php`, `tests/Feature/Payments/LedgerInvariantTest.php`, `resources/js/types/billing.ts`, `resources/js/lib/billing.ts`
+- Modify: `app/Modules/Billing/Enums/InvoiceStatus.php`, `app/Modules/Billing/Models/Invoice.php`, `app/Modules/Billing/Actions/IssueInvoice.php`, `app/Modules/Billing/Actions/GenerateInvoices.php`, `app/Modules/Payments/Allocation/AllocateLeasePayments.php`, `app/Modules/Payments/Queries/LeaseAccountSummary.php`, `tests/Concerns/AssertsLedgerInvariants.php`, `tests/Feature/Payments/LedgerInvariantTest.php`, `resources/js/types/billing.ts`, `resources/js/lib/billing.ts`
 - Modify (existing assertions that now read `overdue`, listed in Step 5): `tests/Feature/Billing/GenerateInvoicesTest.php`, `tests/Feature/Billing/InvoiceHttpTest.php`, `tests/Feature/Billing/OneOffAndVoidTest.php`, `tests/Feature/Payments/AllocationTest.php`, `tests/Feature/Payments/LeaseAccountPageTest.php`
 - Test: the two new files, then `tests/Feature/Billing tests/Feature/Payments`
 
@@ -165,6 +167,7 @@ tests/Feature/RouteInventoryTest.php         (modify)
   - `InvoiceStatus::Overdue` (`'overdue'`, label `Overdue`)
   - `InvoiceStatus::for(int $paid, int $total, CarbonImmutable $dueOn, CarbonImmutable $today): InvoiceStatus` (never returns `Void`)
   - `InvoiceStatus::unpaidValues(): list<string>` = `['open', 'partially_paid', 'overdue']`; `InvoiceStatus::isUnpaid(): bool`
+  - `IssueInvoice::handle(..., array $lines, ?CarbonImmutable $today = null)` (status from `InvoiceStatus::for`; `GenerateInvoices` passes its `$today`)
   - `Invoice::refreshStatus(?CarbonImmutable $today = null): void` (recompute from `paid_amount`, `total`, `due_on`; saves; void untouched)
   - `Invoice::syncPaid(?CarbonImmutable $today = null): void` (recompute `paid_amount` from lines, then `refreshStatus`)
   - TS `InvoiceStatus` includes `'overdue'`; badge variant `destructive`
@@ -305,6 +308,15 @@ class OverdueStatusTest extends TestCase
         $charge = app(CreateOneOffCharge::class)->handle($lease, 'Repair', Money::of(5000, 'NGN'), CarbonImmutable::parse('2027-01-15'));
 
         $this->assertSame(InvoiceStatus::Open, $charge->fresh()?->status);
+    }
+
+    public function test_a_charge_due_yesterday_is_overdue_when_issued(): void
+    {
+        $lease = $this->lease();
+
+        $charge = app(CreateOneOffCharge::class)->handle($lease, 'Repair', Money::of(5000, 'NGN'), CarbonImmutable::parse('2027-01-14'));
+
+        $this->assertSame(InvoiceStatus::Overdue, $charge->fresh()?->status);
     }
 
     public function test_paying_an_overdue_invoice_makes_it_paid_and_a_reversal_makes_it_overdue_again(): void
@@ -450,7 +462,10 @@ In `app/Modules/Billing/Models/Invoice.php`, add `use App\Support\BusinessDate;`
     }
 ```
 
-In `app/Modules/Billing/Actions/IssueInvoice.php`, add `use App\Support\BusinessDate;` and replace
+In `app/Modules/Billing/Actions/IssueInvoice.php`, add `use App\Support\BusinessDate;`, then:
+- change the signature to `public function handle(Lease $lease, InvoiceKind $kind, ?BillingPeriod $period, CarbonImmutable $dueOn, array $lines, ?CarbonImmutable $today = null): Invoice` (docblock: `@param  CarbonImmutable|null  $today  Lagos today; defaults to BusinessDate::today()`)
+- change `return DB::transaction(function () use ($lease, $kind, $period, $dueOn, $lines): Invoice {` to `return DB::transaction(function () use ($lease, $kind, $period, $dueOn, $lines, $today): Invoice {`
+- replace
 
 ```php
                 'status' => InvoiceStatus::Open,
@@ -460,7 +475,19 @@ with
 
 ```php
                 // A backdated invoice is already overdue when issued (one status rule everywhere).
-                'status' => InvoiceStatus::for(0, $total->amount, $dueOn, BusinessDate::today()),
+                'status' => InvoiceStatus::for(0, $total->amount, $dueOn, $today ?? BusinessDate::today()),
+```
+
+In `app/Modules/Billing/Actions/GenerateInvoices.php` pass the run's date through, so a caller-supplied `$today` drives the status too: replace
+
+```php
+                $issued[] = $this->issue->handle($lease, InvoiceKind::Period, $period, $period->start, $lines);
+```
+
+with
+
+```php
+                $issued[] = $this->issue->handle($lease, InvoiceKind::Period, $period, $period->start, $lines, $today);
 ```
 
 - [ ] **Step 4: Treat overdue as open wherever money is expected**
@@ -855,6 +882,10 @@ class LateFeeSettingsTest extends TestCase
         $lease = Lease::query()->firstOrFail();
         $this->assertSame(LateFeeType::Percent, $lease->late_fee_type);
         $this->assertSame(525, $lease->late_fee_value);
+        // Owners skip ManagerAudit, but a late fee set at creation is still a recorded money setting.
+        $log = AuditLog::query()->where('action', 'lease.late_fee_changed')->firstOrFail();
+        $this->assertSame($landlord->owner->id, $log->actor_user_id);
+        $this->assertSame(['type' => 'percent', 'value' => 525, 'grace_days' => 0, 'recurring' => false], $log->after);
     }
 
     public function test_invalid_late_fee_input_is_rejected(): void
@@ -1469,6 +1500,14 @@ with
             'late_fee' => $lease->lateFee()->toAudit(),
 ```
 
+- `lease.created` goes through `ManagerAudit` (managers only), but a late fee is a money setting audited for owners too. Add `use App\Modules\Admin\Audit\AuditLogger;` and `use App\Modules\Tenancy\Data\LateFeeSettings;` (already added above) and, in `store()` right after the `lease.created` audit call, add:
+
+```php
+        if ($lease->lateFee()->isOn()) {
+            app(AuditLogger::class)->record('lease.late_fee_changed', $lease, LateFeeSettings::none()->toAudit(), $lease->lateFee()->toAudit(), $lease->landlord_id);
+        }
+```
+
 - [ ] **Step 7: Policy, action, edit request, controller, route**
 
 In `app/Modules/Tenancy/Policies/LeasePolicy.php` add:
@@ -1652,7 +1691,7 @@ git commit -m "feat(tenancy): per-lease late-fee settings, off by default"
 ### Task 3: Late-fee lines and the daily overdue job
 
 **Files:**
-- Create: `database/migrations/2026_12_09_000002_add_late_fee_columns_to_invoice_lines_table.php`, `app/Modules/Billing/LateFees/LateFeeRule.php`, `app/Modules/Billing/Actions/AddLateFee.php`, `app/Modules/Billing/Actions/ProcessOverdueInvoices.php`, `app/Modules/Billing/Events/InvoicesBecameOverdue.php`, `app/Modules/Billing/Console/MarkOverdueInvoicesCommand.php`, `tests/Feature/Billing/OverdueJobTest.php`, `tests/Feature/Billing/LateFeeTest.php`
+- Create: `database/migrations/2026_12_09_000002_add_late_fee_columns_to_invoice_lines_table.php`, `app/Modules/Billing/LateFees/LateFeeRule.php`, `app/Modules/Billing/Actions/AddLateFee.php`, `app/Modules/Billing/Actions/ProcessOverdueInvoices.php`, `app/Modules/Billing/Events/OverdueInvoicesFound.php`, `app/Modules/Billing/Console/MarkOverdueInvoicesCommand.php`, `tests/Feature/Billing/OverdueJobTest.php`, `tests/Feature/Billing/LateFeeTest.php`
 - Modify: `app/Modules/Billing/Models/InvoiceLine.php`, `app/Modules/Billing/BillingServiceProvider.php`, `routes/console.php`
 - Test: the two new files, `tests/Feature/Billing tests/Feature/Payments`
 
@@ -1664,7 +1703,7 @@ git commit -m "feat(tenancy): per-lease late-fee settings, off by default"
   - `LateFeeRule::stepsDue(Lease, Invoice, CarbonImmutable $today): int`, `LateFeeRule::amount(Lease, Invoice): ?Money`, `LateFeeRule::MAX_STEPS = 1200`.
   - `AddLateFee::handle(Lease, Invoice, int $seq, Money $amount, CarbonImmutable $today): InvoiceLine` (caller holds the locks).
   - `ProcessOverdueInvoices::handle(Lease, ?CarbonImmutable $today = null): array{overdue: int, late_fees: int}`.
-  - Event `InvoicesBecameOverdue(int $leaseId, list<int> $invoiceIds, string $today)`: every overdue invoice of the lease after a run (listeners must be idempotent).
+  - Event `OverdueInvoicesFound(int $leaseId, list<int> $invoiceIds, string $today)`: every overdue invoice of the lease after a run (listeners must be idempotent).
   - Command `invoices:mark-overdue`, output `Marked {n} invoice(s) overdue; added {m} late fee(s); {f} lease(s) failed.`, scheduled 00:15 Lagos, `withoutOverlapping()`.
   - Line names `Late fee` (step 1), `Late fee {n}` (later steps); journal descriptions `Invoice #{id} late fee {n}`.
 
@@ -1682,7 +1721,7 @@ use App\Modules\Billing\Actions\GenerateInvoices;
 use App\Modules\Billing\Actions\ProcessOverdueInvoices;
 use App\Modules\Billing\Actions\VoidInvoice;
 use App\Modules\Billing\Enums\InvoiceStatus;
-use App\Modules\Billing\Events\InvoicesBecameOverdue;
+use App\Modules\Billing\Events\OverdueInvoicesFound;
 use App\Modules\Billing\Models\Invoice;
 use App\Modules\Payments\Actions\RecordOfflinePayment;
 use App\Modules\Portfolio\Models\Property;
@@ -1803,7 +1842,7 @@ class OverdueJobTest extends TestCase
 
     public function test_a_run_announces_every_overdue_invoice_of_the_lease(): void
     {
-        Event::fake([InvoicesBecameOverdue::class]);
+        Event::fake([OverdueInvoicesFound::class]);
         $lease = $this->lease(['starts_on' => '2026-12-01', 'billing_starts_on' => '2026-12-01', 'ends_on' => '2027-11-30']);
         [$december, $january] = Invoice::query()->orderBy('due_on')->get()->all();
         $this->assertSame(InvoiceStatus::Overdue, $december->status);
@@ -1812,7 +1851,7 @@ class OverdueJobTest extends TestCase
         $result = app(ProcessOverdueInvoices::class)->handle($lease);
 
         $this->assertSame(['overdue' => 1, 'late_fees' => 0], $result);
-        Event::assertDispatched(InvoicesBecameOverdue::class, fn (InvoicesBecameOverdue $event) => $event->leaseId === $lease->id
+        Event::assertDispatched(OverdueInvoicesFound::class, fn (OverdueInvoicesFound $event) => $event->leaseId === $lease->id
             && $event->invoiceIds === [$december->id, $january->id]
             && $event->today === '2027-01-02');
     }
@@ -2095,6 +2134,19 @@ class LateFeeTest extends TestCase
         $this->assertLeaseLedgerMatchesInvoices($lease);
     }
 
+    public function test_no_further_fees_once_only_late_fees_are_unpaid(): void
+    {
+        $lease = $this->lease($this->flat(graceDays: 0, recurring: true));
+        $this->runOn('2027-01-02', $lease);
+        $this->pay($lease, 10_000_000, '2027-01-02');
+
+        // Still overdue (the fee is unpaid) and three steps are due by Mar 10, but rent is settled: no fee on a fee.
+        $this->assertSame(0, $this->runOn('2027-03-10', $lease)['late_fees']);
+        $this->assertSame([500_000], $this->fees($lease));
+        $this->assertSame(InvoiceStatus::Overdue, $this->january($lease)->status);
+        $this->assertLeaseLedgerMatchesInvoices($lease);
+    }
+
     public function test_payments_pay_rent_before_the_late_fee(): void
     {
         $lease = $this->lease($this->flat(graceDays: 0));
@@ -2312,20 +2364,13 @@ final class LateFeeRule
     }
 
     /**
-     * The next fee: the flat amount, or the percentage of what is still unpaid on the invoice's other lines (late
-     * fees excluded, so fees never compound), rounded half up with a 1 kobo minimum. Null when nothing applies.
+     * The next fee, or null when nothing applies. No fee of any type while only late fees are unpaid (rent and dues
+     * settled), so fees never pile up on fees. Flat: the amount. Percent: bps of what is still unpaid on the
+     * invoice's other lines (late fees excluded), rounded half up with a 1 kobo minimum.
      */
     public function amount(Lease $lease, Invoice $invoice): ?Money
     {
-        return match ($lease->late_fee_type) {
-            LateFeeType::None => null,
-            LateFeeType::Flat => Money::of((int) $lease->late_fee_value, $invoice->total->currency),
-            LateFeeType::Percent => $this->percentOfUnpaid($invoice, (int) $lease->late_fee_value),
-        };
-    }
-
-    private function percentOfUnpaid(Invoice $invoice, int $bps): ?Money
-    {
+        $currency = $invoice->total->currency;
         $unpaid = (int) InvoiceLine::query()
             ->where('invoice_id', $invoice->id)
             ->where('type', '!=', InvoiceLineType::LateFee->value)
@@ -2335,7 +2380,16 @@ final class LateFeeRule
             return null;
         }
 
-        $fee = Money::of($unpaid, $invoice->total->currency)->percentageBps($bps);
+        return match ($lease->late_fee_type) {
+            LateFeeType::None => null,
+            LateFeeType::Flat => Money::of((int) $lease->late_fee_value, $currency),
+            LateFeeType::Percent => $this->percentOf(Money::of($unpaid, $currency), (int) $lease->late_fee_value),
+        };
+    }
+
+    private function percentOf(Money $unpaid, int $bps): Money
+    {
+        $fee = $unpaid->percentageBps($bps);
 
         return $fee->isZero() ? Money::of(1, $fee->currency) : $fee;
     }
@@ -2410,7 +2464,7 @@ final class AddLateFee
 
 - [ ] **Step 5: The daily run, its event and command**
 
-Create `app/Modules/Billing/Events/InvoicesBecameOverdue.php`:
+Create `app/Modules/Billing/Events/OverdueInvoicesFound.php`:
 
 ```php
 <?php
@@ -2423,7 +2477,7 @@ use Illuminate\Foundation\Events\Dispatchable;
  * Dispatched by the daily overdue run inside its transaction (lease row locked) with EVERY overdue invoice of the
  * lease, not only newly marked ones, so invoices issued already overdue are covered. Listeners must be idempotent.
  */
-final class InvoicesBecameOverdue
+final class OverdueInvoicesFound
 {
     use Dispatchable;
 
@@ -2448,7 +2502,7 @@ namespace App\Modules\Billing\Actions;
 
 use App\Modules\Billing\Enums\InvoiceLineType;
 use App\Modules\Billing\Enums\InvoiceStatus;
-use App\Modules\Billing\Events\InvoicesBecameOverdue;
+use App\Modules\Billing\Events\OverdueInvoicesFound;
 use App\Modules\Billing\LateFees\LateFeeRule;
 use App\Modules\Billing\Models\Invoice;
 use App\Modules\Billing\Models\InvoiceLine;
@@ -2509,7 +2563,7 @@ final class ProcessOverdueInvoices
                 ->all();
 
             if ($overdue !== []) {
-                InvoicesBecameOverdue::dispatch($lease->id, $overdue, $today->toDateString());
+                OverdueInvoicesFound::dispatch($lease->id, $overdue, $today->toDateString());
             }
 
             return ['overdue' => $marked, 'late_fees' => $fees];
@@ -2705,10 +2759,10 @@ class WaiveLateFeeTest extends TestCase
             'period' => LeasePeriod::Monthly,
             'rent' => Money::of(10_000_000, 'NGN'),
         ]);
-        app(UpdateLateFee::class)->handle($this->lease, new LateFeeSettings(LateFeeType::Flat, 500_000, 0, false));
+        app(UpdateLateFee::class)->handle($this->lease, new LateFeeSettings(LateFeeType::Flat, 500_000, 0, true));
         app(GenerateInvoices::class)->handle($this->lease);
 
-        // Jan 2: the January invoice is overdue and gets its ₦5,000 late fee.
+        // Jan 2: the January invoice is overdue and gets its ₦5,000 late fee (repeating each period while unpaid).
         $this->travelTo(Carbon::parse('2027-01-02 10:00:00', 'Africa/Lagos'));
         app(ProcessOverdueInvoices::class)->handle($this->lease);
     }
@@ -2763,8 +2817,12 @@ class WaiveLateFeeTest extends TestCase
         $this->travelTo(Carbon::parse('2027-03-10 00:15:00', 'Africa/Lagos'));
         app(ProcessOverdueInvoices::class)->handle($this->lease);
 
-        $this->assertSame(1, InvoiceLine::query()->where('type', 'late_fee')->count());
-        $this->assertSame(10_000_000, $this->invoice()->total->amount);
+        // Recurring: steps after Jan 1, Feb 1 and Mar 1 are due; step 1 stays waived, steps 2 and 3 are added.
+        $fees = InvoiceLine::query()->where('type', 'late_fee')->orderBy('late_fee_seq')->get();
+        $this->assertSame([1, 2, 3], $fees->pluck('late_fee_seq')->all());
+        $this->assertSame([true, false, false], $fees->map(fn (InvoiceLine $line) => $line->isWaived())->all());
+        $this->assertSame(11_000_000, $this->invoice()->total->amount);
+        $this->assertLeaseLedgerMatchesInvoices($this->lease);
     }
 
     public function test_waiving_the_last_unpaid_amount_settles_the_invoice(): void
@@ -2968,7 +3026,6 @@ class LateFeeController extends Controller
 
         /** @var User $user */
         $user = $request->user();
-        $before = ['total' => $invoiceLine->invoice->total->amount];
 
         try {
             $line = $waiveLateFee->handle($invoiceLine, $user);
@@ -2976,7 +3033,9 @@ class LateFeeController extends Controller
             return back()->withErrors(['invoice' => $e->getMessage()]);
         }
 
+        // From the values the action saw under the lock: the waive subtracts exactly the line amount.
         $invoice = $line->invoice;
+        $before = ['total' => $invoice->total->amount + $line->amount->amount];
 
         $this->audit->record('invoice.late_fee_waived', $invoice, $before, [
             'line_id' => $line->id,
@@ -3031,14 +3090,14 @@ git commit -m "feat(billing): waive an unpaid late fee with a mirror journal"
 - Test: `tests/Feature/Payments/PaymentEventsTest.php`, `tests/Feature/Billing tests/Feature/Payments`
 
 **Interfaces:**
-- Consumes: `InvoicesBecameOverdue` and `ProcessOverdueInvoices` (Task 3), `InvoiceStatus` (Task 1), `Invoice::syncPaid()`, `Invoice::outstanding()`.
+- Consumes: `OverdueInvoicesFound` and `ProcessOverdueInvoices` (Task 3), `InvoiceStatus` (Task 1), `Invoice::syncPaid()`, `Invoice::outstanding()`.
 - Produces:
   - Table `tenant_payment_events` (id, landlord_id, tenant_id, lease_id, invoice_id, payment_id nullable, kind, days_late, amount, currency, occurred_on, reversed_at nullable, timestamps); append-only trigger `tenant_payment_events_guard()`; unique index `tenant_payment_events_one_overdue_per_invoice`.
   - `PaymentEventKind::{OnTime,Late,Partial,Overdue}` (`on_time`, `late`, `partial`, `overdue`), `label()`.
   - `TenantPaymentEvent` model (kind enum, `amount` Money, `occurred_on` date, `reversed_at`; relations `lease`, `invoice`).
-  - `PaymentHistory::recordAllocation(Invoice, list<array{payment_id: int, paid_on: string, amount: int}> $shares)`, `recordOverdue(Invoice, CarbonImmutable $today)`, `reverse(Payment)`.
+  - `PaymentHistory::recordAllocation(Invoice, list<array{payment_id: int, paid_on: string, amount: int}> $shares)` (an on_time completion also sets `reversed_at` on the invoice's live overdue event), `recordOverdue(Invoice, CarbonImmutable $today)`, `reverse(Payment)`.
   - `AllocateLeasePayments` constructor takes `PaymentHistory`; `ReversePayment` constructor takes `PaymentHistory`.
-  - Listener `RecordOverdueEvents` on `InvoicesBecameOverdue`.
+  - Listener `RecordOverdueEvents` on `OverdueInvoicesFound`.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -3177,6 +3236,19 @@ class PaymentEventsTest extends TestCase
         $this->assertNotNull(TenantPaymentEvent::query()->where('payment_id', $payment->id)->firstOrFail()->reversed_at);
         $this->assertSame([['overdue', $this->january->id, 10_000_000, 14]], $this->events());
         $this->assertSame(1, TenantPaymentEvent::query()->where('kind', 'overdue')->count());
+        $this->assertLeaseLedgerMatchesInvoices($this->lease);
+    }
+
+    public function test_an_on_time_payment_recorded_late_clears_the_overdue_event(): void
+    {
+        app(ProcessOverdueInvoices::class)->handle($this->lease);
+        $this->assertSame([['overdue', $this->january->id, 10_000_000, 14]], $this->events());
+
+        // The tenant paid on Jan 1; the landlord records it on Jan 15.
+        $this->pay(10_000_000, '2027-01-01');
+
+        $this->assertSame([['on_time', $this->january->id, 10_000_000, 0]], $this->events());
+        $this->assertNotNull(TenantPaymentEvent::query()->where('kind', 'overdue')->firstOrFail()->reversed_at);
         $this->assertLeaseLedgerMatchesInvoices($this->lease);
     }
 
@@ -3408,7 +3480,8 @@ final class PaymentHistory
 {
     /**
      * Money from payments reached an invoice in one allocation run. The share that completes the invoice records
-     * on_time (paid_on <= due_on) or late (days_late = paid_on - due_on); every other share records partial.
+     * on_time (paid_on <= due_on) or late (days_late = paid_on - due_on); every other share records partial. An
+     * on_time completion sets reversed_at on the invoice's live overdue event (it was never really overdue).
      *
      * @param  list<array{payment_id: int, paid_on: string, amount: int}>  $shares  in allocation order
      */
@@ -3426,6 +3499,15 @@ final class PaymentHistory
             };
 
             $this->write($invoice, $kind, $share['payment_id'], $daysLate, $share['amount'], $share['paid_on']);
+
+            if ($kind === PaymentEventKind::OnTime) {
+                // Paid on time after all (often recorded late, or a backdated lease): the overdue flag was wrong.
+                TenantPaymentEvent::query()
+                    ->where('invoice_id', $invoice->id)
+                    ->where('kind', PaymentEventKind::Overdue->value)
+                    ->whereNull('reversed_at')
+                    ->update(['reversed_at' => now()]);
+            }
         }
     }
 
@@ -3496,7 +3578,7 @@ Create `app/Modules/Payments/Listeners/RecordOverdueEvents.php`:
 
 namespace App\Modules\Payments\Listeners;
 
-use App\Modules\Billing\Events\InvoicesBecameOverdue;
+use App\Modules\Billing\Events\OverdueInvoicesFound;
 use App\Modules\Billing\Models\Invoice;
 use App\Modules\Payments\History\PaymentHistory;
 use Carbon\CarbonImmutable;
@@ -3509,21 +3591,21 @@ final class RecordOverdueEvents
 {
     public function __construct(private readonly PaymentHistory $history) {}
 
-    public function handle(InvoicesBecameOverdue $event): void
+    public function handle(OverdueInvoicesFound $event): void
     {
         $today = CarbonImmutable::parse($event->today);
 
-        foreach (Invoice::query()->whereKey($event->invoiceIds)->orderBy('id')->get() as $invoice) {
+        foreach (Invoice::query()->with('lease')->whereKey($event->invoiceIds)->orderBy('id')->get() as $invoice) {
             $this->history->recordOverdue($invoice, $today);
         }
     }
 }
 ```
 
-In `app/Modules/Payments/PaymentsServiceProvider.php` add `use App\Modules\Billing\Events\InvoicesBecameOverdue;` and `use App\Modules\Payments\Listeners\RecordOverdueEvents;`, and after `Event::listen(InvoicesIssued::class, AllocateAfterInvoicesIssued::class);` add:
+In `app/Modules/Payments/PaymentsServiceProvider.php` add `use App\Modules\Billing\Events\OverdueInvoicesFound;` and `use App\Modules\Payments\Listeners\RecordOverdueEvents;`, and after `Event::listen(InvoicesIssued::class, AllocateAfterInvoicesIssued::class);` add:
 
 ```php
-        Event::listen(InvoicesBecameOverdue::class, RecordOverdueEvents::class);
+        Event::listen(OverdueInvoicesFound::class, RecordOverdueEvents::class);
 ```
 
 - [ ] **Step 5: Write events from allocation and reversal**
@@ -3637,7 +3719,7 @@ final class AllocateLeasePayments
                 }
             }
 
-            foreach (Invoice::query()->whereKey(array_keys($shares))->orderBy('due_on')->orderBy('id')->get() as $invoice) {
+            foreach (Invoice::query()->with('lease')->whereKey(array_keys($shares))->orderBy('due_on')->orderBy('id')->get() as $invoice) {
                 $invoice->syncPaid();
                 $this->history->recordAllocation($invoice, array_values($shares[$invoice->id]));
             }
@@ -3664,7 +3746,7 @@ with
             $this->allocate->handle($lease->id);
 
             // Invoices this payment had paid may be past due again: record overdue now, not at tonight's run.
-            foreach (Invoice::query()->whereKey($invoiceIds)->orderBy('id')->get() as $invoice) {
+            foreach (Invoice::query()->with('lease')->whereKey($invoiceIds)->orderBy('id')->get() as $invoice) {
                 $this->history->recordOverdue($invoice, BusinessDate::today());
             }
 
@@ -4161,6 +4243,7 @@ Create `resources/js/components/billing/late-fee-settings.tsx`:
 ```tsx
 import { Form } from '@inertiajs/react';
 import { useState } from 'react';
+import InputError from '@/components/input-error';
 import LateFeeFields from '@/components/late-fee-fields';
 import { Button } from '@/components/ui/button';
 import {
@@ -4222,6 +4305,7 @@ export default function LateFeeSettings({
                                             errors={errors}
                                             idPrefix="late-fee"
                                         />
+                                        <InputError message={errors.lease} />
                                         <DialogFooter className="gap-2">
                                             <DialogClose asChild>
                                                 <Button
@@ -5492,7 +5576,7 @@ function PeriodCard({ period }: { period: CollectionsPeriod }) {
                     {formatMoney(period.collected)}
                 </div>
                 <p className="text-xs text-muted-foreground">
-                    collected of {formatMoney(period.expected)} expected
+                    received · {formatMoney(period.expected)} due
                 </p>
             </CardContent>
         </Card>
@@ -5691,10 +5775,10 @@ git commit -m "feat(payments): collections numbers and overdue list on the landl
 - Consumes: everything above: `UpdateLateFee`, `LateFeeSettings`, `invoices:mark-overdue`, `WaiveLateFee`, `TenantPaymentEvent`, plus the 3a actions.
 - Produces:
   - `assertLeaseLedgerMatchesInvoices()` also proves: receivable == unpaid (open, part paid, overdue) invoice balances - unallocated credit with late fees and waivers; every invoice total == sum of its unwaived lines; late fees only on period invoices; overdue only when owed and past due; live payment-event amounts == live allocations; reversed payments have no live events.
-  - The randomized suite adds the nightly `invoices:mark-overdue` run, random late-fee settings changes and random waivers, and checks coverage of each.
+  - The randomized suite adds the nightly `invoices:mark-overdue` run (exit code asserted, `Exceptions::assertNothingReported()` at the end, so a swallowed per-lease failure fails the test), random late-fee settings changes and random waivers, and checks coverage of each.
   - Route inventory covers `leases.late-fee.update` and `invoice-lines.waive`.
 
-`ModuleBoundaryTest` needs no new data set: the new Billing files (`LateFees`, `ProcessOverdueInvoices`, `InvoicesBecameOverdue`) are checked by "Billing does not import Payments", the new Tenancy files (`TenantPaymentHistory` contract, `LateFeeSettings`, `NoPaymentHistory`) by "Tenancy does not import money modules", and Payments may import both. Running it is part of Step 4.
+`ModuleBoundaryTest` needs no new data set: the new Billing files (`LateFees`, `ProcessOverdueInvoices`, `OverdueInvoicesFound`) are checked by "Billing does not import Payments", the new Tenancy files (`TenantPaymentHistory` contract, `LateFeeSettings`, `NoPaymentHistory`) by "Tenancy does not import money modules", and Payments may import both. Running it is part of Step 4.
 
 - [ ] **Step 1: Extend the invariants**
 
@@ -5851,6 +5935,7 @@ use App\Support\Money;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Str;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Random\Engine\Mt19937;
@@ -5880,6 +5965,7 @@ class LedgerInvariantTest extends TestCase
     #[DataProvider('seeds')]
     public function test_random_operations_keep_the_ledger_and_invoices_consistent(int $seed): void
     {
+        Exceptions::fake();
         $this->rng = new Randomizer(new Mt19937($seed));
         $start = CarbonImmutable::parse('2027-01-01 09:00:00', 'Africa/Lagos');
         $this->travelTo($start);
@@ -5908,9 +5994,10 @@ class LedgerInvariantTest extends TestCase
             $date = CarbonImmutable::parse($today->toDateString());
 
             // The daily jobs, in production order: statuses 00:05, invoices 00:10, overdue and late fees 00:15.
-            Artisan::call('leases:sync-statuses');
+            // A job swallows per-lease failures (report + exit 1), so assert the exit code to see them here.
+            $this->assertSame(0, Artisan::call('leases:sync-statuses'), Artisan::output());
             app(GenerateInvoices::class)->handle($lease);
-            Artisan::call('invoices:mark-overdue');
+            $this->assertSame(0, Artisan::call('invoices:mark-overdue'), Artisan::output());
 
             $roll = $this->rng->getInt(1, 14);
 
@@ -5976,6 +6063,7 @@ class LedgerInvariantTest extends TestCase
         $this->assertTrue(app(LeaseAccounts::class)->receivableBalance($lease)->isZero());
         $this->assertSame(0, TenantPaymentEvent::query()->whereNotNull('payment_id')->whereNull('reversed_at')->count());
         $this->assertLeaseLedgerMatchesInvoices($lease);
+        Exceptions::assertNothingReported();
     }
 
     private function reverseRandomPayment(User $owner): int
@@ -6102,6 +6190,7 @@ git commit -m "test(ledger): invariants cover late fees, waivers, overdue and pa
 - 3a "Deferred to 3b" closed: overdue status + daily job + events; late-fee columns and lines (allocation rank existed); collections dashboard. `phase-2a-deferred.md` "late-fee columns on leases" closed.
 - Decisions 1 to 8 each live in named classes: `InvoiceStatus::for/unpaidValues` (1), `LateFeeSettings`/`LateFeeRules`/`LeasePolicy::manageLateFee` (2), `LateFeeRule` (3, 4), `ProcessOverdueInvoices` (5), `WaiveLateFee`/`InvoicePolicy::waiveLateFee` (6), `PaymentHistory` (7), `CollectionsOverview` (8).
 - Changed from the brief, with reasons: waiving is refused when the fee line itself has money applied (stricter than "invoice paid_amount <= new total" and implies it; needs no allocation surgery). Overdue events are written for every overdue invoice the nightly run sees (not only newly marked ones) so invoices issued already overdue get one too; the partial unique index keeps it to one. Setting a late fee while creating a lease needs `charges.manage`, same as editing it.
+- Review fixes: no fee of any type once only late fees are unpaid (I1, `LateFeeRule::amount`); the invariant suite asserts job exit codes and that nothing was reported (I2); an on_time completion clears the invoice's live overdue event (I3); `IssueInvoice` takes the caller's `$today` (M2); waive audit `before` is derived from the locked values (M3); owners setting a late fee at creation are audited (M4); event renamed `OverdueInvoicesFound` because it carries every overdue invoice, not only new ones (M11). M8 rejected (see Known accepted risks).
 - Existing 3a tests changed only where the one status rule turns a past-due unpaid invoice into `overdue` (Task 1 Step 5) and in the invariant helpers (Tasks 1 and 9).
-- Names used across tasks: `InvoiceStatus::{Overdue,for,unpaidValues,isUnpaid}`, `Invoice::{refreshStatus,syncPaid,scopeVisibleTo}`, `InvoiceLine::{late_fee_seq,waived_at,waived_by_user_id,isWaived}`, `LateFeeType`, `LateFeeSettings::{none,fromLease,fromInput,percentToBps,bpsToPercent,isOn,equals,toAttributes,toAudit,toProps}`, `Lease::lateFee()`, `UpdateLateFee`, `LateFeeRule::{stepsDue,amount}`, `AddLateFee`, `ProcessOverdueInvoices`, `InvoicesBecameOverdue(leaseId, invoiceIds, today)`, `WaiveLateFee`, `PaymentEventKind`, `TenantPaymentEvent`, `PaymentHistory::{recordAllocation,recordOverdue,reverse}`, `RecordOverdueEvents`, `TenantPaymentHistory` (contract) / `TenantPaymentHistoryQuery` / `NoPaymentHistory`, `CollectionsOverview`, routes `leases.late-fee.update`, `invoice-lines.waive`, command `invoices:mark-overdue`, audit actions `lease.late_fee_changed`, `invoice.late_fee_applied`, `invoice.late_fee_waived`.
+- Names used across tasks: `InvoiceStatus::{Overdue,for,unpaidValues,isUnpaid}`, `Invoice::{refreshStatus,syncPaid,scopeVisibleTo}`, `InvoiceLine::{late_fee_seq,waived_at,waived_by_user_id,isWaived}`, `LateFeeType`, `LateFeeSettings::{none,fromLease,fromInput,percentToBps,bpsToPercent,isOn,equals,toAttributes,toAudit,toProps}`, `Lease::lateFee()`, `UpdateLateFee`, `LateFeeRule::{stepsDue,amount}`, `AddLateFee`, `ProcessOverdueInvoices`, `OverdueInvoicesFound(leaseId, invoiceIds, today)`, `WaiveLateFee`, `PaymentEventKind`, `TenantPaymentEvent`, `PaymentHistory::{recordAllocation,recordOverdue,reverse}`, `RecordOverdueEvents`, `TenantPaymentHistory` (contract) / `TenantPaymentHistoryQuery` / `NoPaymentHistory`, `CollectionsOverview`, routes `leases.late-fee.update`, `invoice-lines.waive`, command `invoices:mark-overdue`, audit actions `lease.late_fee_changed`, `invoice.late_fee_applied`, `invoice.late_fee_waived`.
 - Migrations `2026_12_09_000001` (leases), `000002` (invoice_lines + unpaid index), `000003` (tenant_payment_events); none of the 3a migrations is edited.
