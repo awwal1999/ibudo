@@ -16,5 +16,13 @@ interface UnitOccupancy
      */
     public function occupants(array $unitIds): array;
 
+    /**
+     * Active lease id for each occupied unit among $unitIds.
+     *
+     * @param  array<int, int>  $unitIds
+     * @return array<int, int> unit id => lease id
+     */
+    public function activeLeaseIds(array $unitIds): array;
+
     public function hasLeaseHistory(int $unitId): bool;
 }

@@ -21,6 +21,7 @@ export type UnitRow = {
     label: string;
     occupied: boolean;
     tenant_name: string | null;
+    lease_id: number | null;
 };
 
 export type TenantSummary = {

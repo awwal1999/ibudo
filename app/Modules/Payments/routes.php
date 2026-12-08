@@ -1,9 +1,13 @@
 <?php
 
+use App\Modules\Payments\Http\Controllers\LeaseAccountController;
 use App\Modules\Payments\Http\Controllers\PaymentController;
 use Illuminate\Support\Facades\Route;
 
 // Landlord-context routes. The provider wraps this file in the landlord middleware stack.
+Route::get('leases/{lease}', [LeaseAccountController::class, 'show'])
+    ->whereNumber('lease')
+    ->name('leases.show');
 Route::post('leases/{lease}/payments', [PaymentController::class, 'store'])
     ->whereNumber('lease')
     ->middleware('throttle:30,1')

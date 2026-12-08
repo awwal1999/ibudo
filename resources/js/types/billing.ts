@@ -1,0 +1,73 @@
+import type { Money } from './portfolio';
+
+export type InvoiceStatus = 'open' | 'partially_paid' | 'paid' | 'void';
+
+export type InvoiceLineRow = {
+    id: number;
+    type: 'rent' | 'dues' | 'late_fee' | 'one_off';
+    type_label: string;
+    name: string;
+    amount: Money;
+    paid_amount: Money;
+};
+
+export type InvoiceRow = {
+    id: number;
+    kind: 'period' | 'one_off';
+    period_start: string | null;
+    period_end: string | null;
+    due_on: string;
+    status: InvoiceStatus;
+    status_label: string;
+    total: Money;
+    paid_amount: Money;
+    outstanding: Money;
+    lines: InvoiceLineRow[];
+    can_void: boolean;
+};
+
+export type PaymentStatus = 'succeeded' | 'reversed';
+
+export type PaymentRow = {
+    id: number;
+    paid_on: string;
+    amount: Money;
+    method_label: string;
+    status: PaymentStatus;
+    status_label: string;
+    note: string | null;
+    has_proof: boolean;
+    recorded_by: string | null;
+    reversal_reason: string | null;
+    can_reverse: boolean;
+};
+
+export type ChargeTemplateRow = {
+    id: number;
+    name: string;
+    amount: Money;
+    amount_input: string;
+    active: boolean;
+};
+
+export type LeaseAccount = {
+    balance: Money;
+    outstanding: Money;
+    credit: Money;
+};
+
+export type LeaseDetail = {
+    id: number;
+    tenant: { id: number; name: string; phone: string };
+    unit_label: string;
+    property_name: string;
+    starts_on: string;
+    ends_on: string;
+    terminated_on: string | null;
+    cancelled: boolean;
+    billing_starts_on: string;
+    period_label: string;
+    rent: Money;
+    status: 'upcoming' | 'active' | 'ended';
+    status_label: string;
+};

@@ -109,6 +109,7 @@ class RouteInventoryTest extends TestCase
             'payments.store' => [...$landlordStack, 'throttle:30,1'],
             'payments.reverse' => $landlordStack,
             'payments.proof' => $landlordStack,
+            'leases.show' => $landlordStack,
         ];
 
         foreach ($expected as $name => $middleware) {

@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { formatMoney } from '@/lib/money';
-import { create as createLease, end } from '@/routes/leases';
+import { create as createLease, end, show as showLease } from '@/routes/leases';
 import { edit, index } from '@/routes/tenants';
 import {
     destroy as destroyInvite,
@@ -161,9 +161,12 @@ export default function TenantsShow({ tenant, leases, invite, can }: Props) {
                                 {leases.map((lease) => (
                                     <tr key={lease.id} className="border-b">
                                         <td className="py-2">
-                                            <div className="font-medium">
+                                            <Link
+                                                href={showLease(lease.id)}
+                                                className="font-medium hover:underline"
+                                            >
                                                 {lease.unit_label}
-                                            </div>
+                                            </Link>
                                             <div className="text-muted-foreground">
                                                 {lease.property_name}
                                             </div>
