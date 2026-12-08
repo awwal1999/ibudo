@@ -50,6 +50,7 @@ final class AllocateLeasePayments
                 ->where('invoices.lease_id', $leaseId)
                 ->whereIn('invoices.status', InvoiceStatus::unpaidValues())
                 ->whereColumn('invoice_lines.paid_amount', '<', 'invoice_lines.amount')
+                ->whereNull('invoice_lines.waived_at')
                 ->orderBy('invoices.due_on')
                 ->orderBy('invoices.id')
                 ->orderByRaw(InvoiceLineType::orderSql('invoice_lines.type'))

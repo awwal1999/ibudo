@@ -2,6 +2,7 @@
 
 use App\Modules\Billing\Http\Controllers\ChargeTemplateController;
 use App\Modules\Billing\Http\Controllers\InvoiceController;
+use App\Modules\Billing\Http\Controllers\LateFeeController;
 use Illuminate\Support\Facades\Route;
 
 // Landlord-context routes. The provider wraps this file in the landlord middleware stack.
@@ -22,3 +23,7 @@ Route::post('leases/{lease}/invoices', [InvoiceController::class, 'store'])
 Route::post('invoices/{invoice}/void', [InvoiceController::class, 'markVoid'])
     ->whereNumber('invoice')
     ->name('invoices.mark-void');
+
+Route::post('invoice-lines/{invoiceLine}/waive', [LateFeeController::class, 'waive'])
+    ->whereNumber('invoiceLine')
+    ->name('invoice-lines.waive');
