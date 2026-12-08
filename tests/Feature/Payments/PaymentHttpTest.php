@@ -2,7 +2,9 @@
 
 namespace Tests\Feature\Payments;
 
+use App\Models\User;
 use App\Modules\Admin\Models\AuditLog;
+use App\Modules\Identity\Enums\Role;
 use App\Modules\Payments\Actions\RecordOfflinePayment;
 use App\Modules\Payments\Enums\PaymentStatus;
 use App\Modules\Payments\Models\Payment;
@@ -197,5 +199,35 @@ class PaymentHttpTest extends TestCase
         $this->actingAs($owner)->post('/payments/abc/reverse', ['reason' => 'x'])->assertNotFound();
         $this->actingAs($owner)->get('/payments/abc/proof')->assertNotFound();
         $this->actingAs($owner)->post('/leases/abc/payments', ['amount' => '1'])->assertNotFound();
+    }
+
+    public function test_the_leases_tenant_cannot_download_proof(): void
+    {
+        $lease = $this->lease();
+        $payment = $this->payment($lease, UploadedFile::fake()->create('receipt.pdf', 10, 'application/pdf'));
+        $user = User::factory()->create();
+        $user->assignRole(Role::Tenant->value);
+        $user->switchRole(Role::Tenant);
+        $lease->tenant->forceFill(['user_id' => $user->id])->save();
+
+        $response = $this->actingAs($user)->get(route('payments.proof', $payment));
+
+        $this->assertNull($response->headers->get('Content-Disposition'));
+        $response->assertForbidden();
+    }
+
+    public function test_another_landlords_owner_cannot_record_or_reverse(): void
+    {
+        $lease = $this->lease();
+        $payment = $this->payment($lease);
+        $stranger = $this->createLandlord()->owner;
+
+        $this->actingAs($stranger)->post(route('payments.store', $lease), [
+            'amount' => '1,000', 'paid_on' => '2027-01-15', 'idempotency_key' => (string) Str::uuid(),
+        ])->assertForbidden();
+        $this->actingAs($stranger)->post(route('payments.reverse', $payment), ['reason' => 'Mine'])->assertForbidden();
+
+        $this->assertSame(1, Payment::count());
+        $this->assertSame(PaymentStatus::Succeeded, $payment->fresh()?->status);
     }
 }
