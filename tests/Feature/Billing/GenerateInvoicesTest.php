@@ -29,6 +29,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Exceptions;
 use RuntimeException;
 use Tests\Concerns\AssertsLedgerInvariants;
 use Tests\Concerns\CreatesLandlords;
@@ -259,6 +260,30 @@ class GenerateInvoicesTest extends TestCase
         $this->assertSame(1, Invoice::where('lease_id', $active->id)->count());
         $this->assertSame(1, Invoice::where('lease_id', $upcoming->id)->count());
         $this->assertSame(0, Invoice::where('lease_id', $ended->id)->count());
+    }
+
+    public function test_command_isolates_a_failing_lease_and_exits_with_failure(): void
+    {
+        Exceptions::fake();
+        $first = $this->lease();
+        $failing = $this->lease();
+        $last = $this->lease();
+        Invoice::creating(function (Invoice $invoice) use ($failing): void {
+            if ($invoice->lease_id === $failing->id) {
+                throw new RuntimeException('Generation failed.');
+            }
+        });
+
+        $this->artisan('invoices:generate')
+            ->expectsOutput("Lease {$failing->id}: Generation failed.")
+            ->expectsOutput('Issued 2 invoice(s); 1 lease(s) failed.')
+            ->assertFailed();
+
+        $this->assertSame(1, Invoice::where('lease_id', $first->id)->count());
+        $this->assertSame(0, Invoice::where('lease_id', $failing->id)->count());
+        $this->assertSame(1, Invoice::where('lease_id', $last->id)->count());
+        $this->assertLeaseLedgerMatchesInvoices($failing);
+        Exceptions::assertReported(fn (RuntimeException $e) => $e->getMessage() === 'Generation failed.');
     }
 
     public function test_command_bills_a_lease_with_a_future_last_day_until_it_ends(): void

@@ -130,14 +130,16 @@ class LeaseTerminationTest extends TestCase
         $manager = $this->createManager($landlord, ManagerScope::All, [LandlordPermission::TenantsView, LandlordPermission::LeasesManage])->manager;
 
         $this->actingAs($manager)->post(route('leases.end', $lease), ['terminated_on' => '2027-03-31'])->assertSessionHasNoErrors();
-        app(GenerateInvoices::class)->handle($lease);
-        $this->assertSame(3, Invoice::where('lease_id', $lease->id)->count());
 
-        // Moving it earlier keeps already-issued invoices (the landlord voids them if needed).
+        // Moving it earlier before generating: billing stops at the new last day (March is excluded).
         $this->actingAs($manager)->post(route('leases.end', $lease), ['terminated_on' => '2027-02-28'])->assertSessionHasNoErrors();
         $this->assertSame('2027-02-28', $lease->fresh()?->terminated_on?->toDateString());
         $this->assertSame(LeaseStatus::Active, $lease->fresh()?->status);
-        $this->assertSame(3, Invoice::where('lease_id', $lease->id)->count());
+        app(GenerateInvoices::class)->handle($lease);
+        $this->assertSame(
+            ['2027-01-01', '2027-02-01'],
+            Invoice::where('lease_id', $lease->id)->orderBy('period_start')->get()->map(fn (Invoice $invoice) => $invoice->period_start?->toDateString())->all(),
+        );
         $log = AuditLog::query()->where('action', 'lease.last_day_changed')->firstOrFail();
         $this->assertSame(['status' => 'active', 'terminated_on' => '2027-03-31'], $log->before);
         $this->assertSame(['status' => 'active', 'terminated_on' => '2027-02-28'], $log->after);
@@ -149,10 +151,13 @@ class LeaseTerminationTest extends TestCase
         $this->assertNull($lease->fresh()?->terminated_on);
         $this->assertSame(LeaseStatus::Active, $lease->fresh()?->status);
 
-        // Clearing it bills to ends_on again; already-issued periods are not re-billed.
+        // Clearing it bills to ends_on again (March and April now); already-issued periods are not re-billed.
         $this->travelTo(Carbon::parse('2027-02-15 00:10:00', 'Africa/Lagos'));
         app(GenerateInvoices::class)->handle($lease);
-        $this->assertSame(4, Invoice::where('lease_id', $lease->id)->count());
+        $this->assertSame(
+            ['2027-01-01', '2027-02-01', '2027-03-01', '2027-04-01'],
+            Invoice::where('lease_id', $lease->id)->orderBy('period_start')->get()->map(fn (Invoice $invoice) => $invoice->period_start?->toDateString())->all(),
+        );
 
         $this->actingAs($manager)->post(route('leases.end', $lease), ['undo' => '1'])
             ->assertSessionHasErrors(['lease' => 'This lease has no last day to undo.']);

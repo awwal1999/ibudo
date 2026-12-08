@@ -4,6 +4,7 @@ namespace Tests\Feature\Payments;
 
 use App\Models\User;
 use App\Modules\Admin\Models\AuditLog;
+use App\Modules\Billing\Actions\CreateOneOffCharge;
 use App\Modules\Billing\Enums\InvoiceStatus;
 use App\Modules\Billing\Models\Invoice;
 use App\Modules\Identity\Enums\Role;
@@ -116,6 +117,20 @@ class CancelLeaseTest extends TestCase
             ->assertInertia(fn (AssertableInertia $page) => $page->where('can.cancel', true));
         $this->actingAs($owner)->post(route('leases.cancel', $lease))->assertSessionHasNoErrors();
         $this->assertTrue($lease->fresh()?->isCancelled());
+        $this->assertLeaseLedgerMatchesInvoices($lease);
+    }
+
+    public function test_cancelling_voids_one_off_and_period_invoices_together(): void
+    {
+        $lease = $this->createLease();
+        $oneOff = app(CreateOneOffCharge::class)->handle($lease, 'Repair', Money::of(500_000, 'NGN'), CarbonImmutable::parse('2027-01-20'));
+        $period = Invoice::query()->where('lease_id', $lease->id)->where('kind', 'period')->firstOrFail();
+
+        $this->actingAs($this->landlord->owner)->post(route('leases.cancel', $lease))->assertSessionHasNoErrors();
+
+        $this->assertSame(InvoiceStatus::Void, $period->fresh()?->status);
+        $this->assertSame(InvoiceStatus::Void, $oneOff->fresh()?->status);
+        $this->assertSame([$period->id, $oneOff->id], AuditLog::query()->where('action', 'lease.cancelled')->firstOrFail()->after['voided_invoice_ids'] ?? null);
         $this->assertLeaseLedgerMatchesInvoices($lease);
     }
 
