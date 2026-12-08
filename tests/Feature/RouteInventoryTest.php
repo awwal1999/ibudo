@@ -55,15 +55,16 @@ class RouteInventoryTest extends TestCase
 
     public function test_phase_2b_routes_exist_with_their_guards(): void
     {
+        $landlordStack = ['auth', 'phone.verified', 'active.role:landlord,manager', 'landlord.context'];
         $expected = [
-            'managers.index' => ['landlord.context'],
-            'managers.create' => ['landlord.context'],
-            'managers.store' => ['landlord.context', 'throttle:10,1'],
-            'managers.edit' => ['landlord.context'],
-            'managers.update' => ['landlord.context'],
-            'managers.destroy' => ['landlord.context'],
-            'manager-invites.resend' => ['landlord.context', 'throttle:10,1'],
-            'manager-invites.destroy' => ['landlord.context'],
+            'managers.index' => $landlordStack,
+            'managers.create' => $landlordStack,
+            'managers.store' => [...$landlordStack, 'throttle:10,1'],
+            'managers.edit' => $landlordStack,
+            'managers.update' => $landlordStack,
+            'managers.destroy' => $landlordStack,
+            'manager-invites.resend' => [...$landlordStack, 'throttle:10,1'],
+            'manager-invites.destroy' => $landlordStack,
             'tenants.invite.store' => ['landlord.context', 'throttle:10,1'],
             'tenants.invite.destroy' => ['landlord.context'],
             'landlord-context.edit' => ['auth', 'phone.verified', 'active.role:manager'],
@@ -71,6 +72,7 @@ class RouteInventoryTest extends TestCase
             'tenant.homes' => ['auth', 'phone.verified', 'active.role:tenant'],
             'invites.show' => ['throttle:30,1'],
             'invites.accept' => ['auth', 'phone.verified', 'throttle:10,1'],
+            'invites.logout' => ['auth', 'throttle:10,1'],
             'invites.register' => ['guest', 'throttle:30,1'],
             'invites.register.store' => ['guest', 'throttle:6,1'],
         ];
@@ -85,5 +87,9 @@ class RouteInventoryTest extends TestCase
         }
 
         $this->assertNotContains('auth', Route::getRoutes()->getByName('invites.show')?->gatherMiddleware() ?? []);
+
+        foreach (['tenant.homes', 'landlord-context.edit', 'landlord-context.update'] as $name) {
+            $this->assertNotContains('landlord.context', Route::getRoutes()->getByName($name)?->gatherMiddleware() ?? [], "{$name} must not resolve a landlord");
+        }
     }
 }
