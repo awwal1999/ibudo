@@ -24,6 +24,7 @@ class ModuleBoundaryTest extends TestCase
                 'App\\Modules\\Identity', 'App\\Modules\\Portfolio', 'App\\Modules\\Tenancy',
                 'App\\Modules\\Billing', 'App\\Modules\\Payments', 'App\\Modules\\Admin',
             ]],
+            'Billing does not import Payments' => ['Billing', ['App\\Modules\\Payments']],
         ];
     }
 

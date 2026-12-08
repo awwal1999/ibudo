@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Billing\BillingServiceProvider;
 use App\Modules\Identity\IdentityServiceProvider;
 use App\Modules\Portfolio\PortfolioServiceProvider;
 use App\Modules\Tenancy\TenancyServiceProvider;
@@ -12,4 +13,5 @@ return [
     IdentityServiceProvider::class,
     PortfolioServiceProvider::class,
     TenancyServiceProvider::class,
+    BillingServiceProvider::class,
 ];

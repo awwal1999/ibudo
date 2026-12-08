@@ -1,0 +1,97 @@
+<?php
+
+namespace App\Modules\Billing\Models;
+
+use App\Modules\Billing\Enums\InvoiceKind;
+use App\Modules\Billing\Enums\InvoiceLineType;
+use App\Modules\Billing\Enums\InvoiceStatus;
+use App\Modules\Tenancy\Models\Lease;
+use App\Support\Casts\MoneyCast;
+use App\Support\Money;
+use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Carbon;
+
+/**
+ * @property int $id
+ * @property int $landlord_id
+ * @property int $lease_id
+ * @property InvoiceKind $kind
+ * @property CarbonImmutable|null $period_start
+ * @property CarbonImmutable|null $period_end
+ * @property CarbonImmutable $due_on
+ * @property InvoiceStatus $status
+ * @property Money $total
+ * @property Money $paid_amount
+ * @property Carbon $issued_at
+ * @property Carbon|null $voided_at
+ * @property int|null $voided_by_user_id
+ * @property string|null $idempotency_key
+ * @property-read Lease $lease
+ * @property-read Collection<int, InvoiceLine> $lines
+ */
+class Invoice extends Model
+{
+    protected function casts(): array
+    {
+        return [
+            'kind' => InvoiceKind::class,
+            'status' => InvoiceStatus::class,
+            'period_start' => 'immutable_date',
+            'period_end' => 'immutable_date',
+            'due_on' => 'immutable_date',
+            'total' => MoneyCast::class.':total,currency',
+            'paid_amount' => MoneyCast::class.':paid_amount,currency',
+            'issued_at' => 'datetime',
+            'voided_at' => 'datetime',
+        ];
+    }
+
+    /**
+     * @return BelongsTo<Lease, $this>
+     */
+    public function lease(): BelongsTo
+    {
+        return $this->belongsTo(Lease::class);
+    }
+
+    /**
+     * Lines in allocation order: rent, dues, late fee, one-off, then id.
+     *
+     * @return HasMany<InvoiceLine, $this>
+     */
+    public function lines(): HasMany
+    {
+        return $this->hasMany(InvoiceLine::class)
+            ->orderByRaw(InvoiceLineType::orderSql('invoice_lines.type'))
+            ->orderBy('invoice_lines.id');
+    }
+
+    public function outstanding(): Money
+    {
+        return $this->total->subtract($this->paid_amount);
+    }
+
+    /**
+     * Recompute paid_amount from the lines and the status from paid vs total. Void invoices are left alone.
+     */
+    public function syncPaid(): void
+    {
+        if ($this->status === InvoiceStatus::Void) {
+            return;
+        }
+
+        $paid = (int) InvoiceLine::query()->where('invoice_id', $this->id)->sum('paid_amount');
+
+        $this->paid_amount = Money::of($paid, $this->total->currency);
+        $this->status = match (true) {
+            $paid === 0 => InvoiceStatus::Open,
+            $paid >= $this->total->amount => InvoiceStatus::Paid,
+            default => InvoiceStatus::PartiallyPaid,
+        };
+        $this->save();
+    }
+}
