@@ -180,4 +180,68 @@ class ManagerAccessTest extends TestCase
         $this->assertSame(2, Property::query()->visibleTo($scope)->count());
         $this->assertSame(3, Tenant::query()->visibleTo($scope)->count());
     }
+
+    public function test_allows_without_a_property_is_landlord_level_for_a_selected_manager(): void
+    {
+        $landlord = $this->createLandlord();
+        $a = Property::factory()->for($landlord)->create();
+        $b = Property::factory()->for($landlord)->create();
+        $manager = $this->createManager($landlord, ManagerScope::Selected, [LandlordPermission::TenantsView], [$a])->manager;
+        app(CurrentLandlord::class)->set($landlord);
+        $access = app(LandlordAccess::class);
+
+        // Pin current semantics: a null property checks the permission only, not property coverage.
+        $this->assertTrue($access->allows($manager, $landlord->id, LandlordPermission::TenantsView));
+        $this->assertTrue($access->allows($manager, $landlord->id, LandlordPermission::TenantsView, $a->id));
+        $this->assertFalse($access->allows($manager, $landlord->id, LandlordPermission::TenantsView, $b->id));
+        $this->assertFalse($access->allows($manager, $landlord->id, LandlordPermission::LeasesManage));
+    }
+
+    public function test_selected_scope_with_zero_properties_sees_nothing(): void
+    {
+        $landlord = $this->createLandlord();
+        $unit = Unit::factory()->for(Property::factory()->for($landlord))->create();
+        Lease::factory()->for($unit)->create();
+        Tenant::factory()->for($landlord)->create();
+        $manager = $this->createManager($landlord, ManagerScope::Selected, [LandlordPermission::TenantsView])->manager;
+        app(CurrentLandlord::class)->set($landlord);
+
+        $scope = app(LandlordAccess::class)->forUserOrFail($manager);
+
+        $this->assertSame([], $scope->propertyIds);
+        $this->assertSame(0, Property::query()->visibleTo($scope)->count());
+        $this->assertSame(0, Unit::query()->visibleTo($scope)->count());
+        $this->assertSame(0, Lease::query()->visibleTo($scope)->count());
+        $this->assertSame(0, Tenant::query()->visibleTo($scope)->count());
+    }
+
+    public function test_own_unleased_tenant_is_visible_to_a_selected_manager(): void
+    {
+        $landlord = $this->createLandlord();
+        $a = Property::factory()->for($landlord)->create();
+        $manager = $this->createManager($landlord, ManagerScope::Selected, [LandlordPermission::TenantsView], [$a])->manager;
+        $mine = Tenant::factory()->for($landlord)->create(['created_by_user_id' => $manager->id]);
+        $notMine = Tenant::factory()->for($landlord)->create();
+        app(CurrentLandlord::class)->set($landlord);
+
+        $scope = app(LandlordAccess::class)->forUserOrFail($manager);
+
+        $this->assertTrue($mine->isVisibleTo($scope));
+        $this->assertFalse($notMine->isVisibleTo($scope));
+    }
+
+    public function test_lease_visibility_for_an_all_scope_manager_is_the_whole_landlord(): void
+    {
+        $landlord = $this->createLandlord();
+        $leases = Lease::factory()->count(2)->sequence(
+            fn () => ['unit_id' => Unit::factory()->for(Property::factory()->for($landlord))],
+        )->create();
+        Lease::factory()->create();
+        $manager = $this->createManager($landlord)->manager;
+        app(CurrentLandlord::class)->set($landlord);
+
+        $scope = app(LandlordAccess::class)->forUserOrFail($manager);
+
+        $this->assertEqualsCanonicalizing($leases->modelKeys(), Lease::query()->visibleTo($scope)->pluck('id')->all());
+    }
 }

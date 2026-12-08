@@ -279,4 +279,32 @@ class ManagerContextTest extends TestCase
                 ->where('overview.tenants', 0)
                 ->has('overview.ending_soon', 0));
     }
+
+    public function test_tampered_session_landlord_with_several_assignments_sends_the_manager_to_the_chooser(): void
+    {
+        $first = $this->createLandlord();
+        $second = $this->createLandlord();
+        $foreign = $this->createLandlord();
+        $manager = $this->createManager($first)->manager;
+        $this->createManager($second, user: $manager);
+
+        $this->actingAs($manager)->withSession([LandlordContext::SESSION_KEY => $foreign->id])
+            ->get('/_test/context')->assertRedirect(route('landlord-context.edit'));
+
+        $this->assertNull(session(LandlordContext::SESSION_KEY));
+    }
+
+    public function test_dual_role_user_context_follows_the_active_role(): void
+    {
+        $own = $this->createLandlord();
+        $managed = $this->createLandlord();
+        $user = $own->owner;
+        $this->createManager($managed, user: $user);
+
+        $this->actingAs($user)->getJson('/_test/context')->assertJson(['id' => $managed->id]);
+
+        $user->switchRole(Role::Landlord);
+        $this->actingAs($user)->getJson('/_test/context')->assertJson(['id' => $own->id]);
+        $this->assertSame(2, Landlord::count());
+    }
 }

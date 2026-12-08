@@ -23,11 +23,15 @@ class LeasePolicy
             && $scope->grants(LandlordPermission::LeasesManage);
     }
 
+    /**
+     * Managing a lease shows its tenant, so tenants.view is required too.
+     */
     public function update(User $user, Lease $lease): bool
     {
         $scope = $this->access->forUser($user);
 
         return $scope !== null
+            && $scope->grants(LandlordPermission::TenantsView)
             && $scope->grants(LandlordPermission::LeasesManage)
             && $scope->includes($lease->landlord_id, $lease->unit->property_id);
     }

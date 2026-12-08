@@ -191,7 +191,7 @@ class ManagerTenancyAccessTest extends TestCase
         [$landlord, $unitA, $unitB] = $this->portfolio();
         $leaseA = Lease::factory()->for($unitA)->create();
         $leaseB = Lease::factory()->for($unitB)->create();
-        $manager = $this->selectedManager($landlord, $unitA, [LandlordPermission::LeasesManage]);
+        $manager = $this->selectedManager($landlord, $unitA, [LandlordPermission::TenantsView, LandlordPermission::LeasesManage]);
 
         $this->actingAs($manager)->post(route('leases.end', $leaseB))->assertForbidden();
         $this->actingAs($manager)->post(route('leases.end', $leaseA))->assertRedirect();
@@ -201,6 +201,20 @@ class ManagerTenancyAccessTest extends TestCase
         $log = AuditLog::query()->where('action', 'lease.ended')->firstOrFail();
         $this->assertSame(['status' => 'active'], $log->before);
         $this->assertSame(['status' => 'ended'], $log->after);
+    }
+
+    public function test_lease_and_tenant_writes_also_need_tenants_view(): void
+    {
+        [$landlord, $unitA] = $this->portfolio();
+        $lease = Lease::factory()->for($unitA)->create();
+        $leaseOnly = $this->createManager($landlord, ManagerScope::All, [LandlordPermission::LeasesManage])->manager;
+        $editOnly = $this->createManager($landlord, ManagerScope::All, [LandlordPermission::TenantsEdit])->manager;
+
+        $this->actingAs($leaseOnly)->post(route('leases.end', $lease))->assertForbidden();
+        $this->actingAs($editOnly)->put(route('tenants.update', $lease->tenant), ['name' => '', 'phone' => 'bad'])->assertForbidden();
+        $this->actingAs($editOnly)->get(route('tenants.edit', $lease->tenant))->assertForbidden();
+
+        $this->assertSame(LeaseStatus::Active, $lease->fresh()?->status);
     }
 
     public function test_tenant_page_lists_only_leases_in_scope_with_manage_flags(): void
@@ -240,5 +254,42 @@ class ManagerTenancyAccessTest extends TestCase
         $this->actingAs($landlord->owner)->get(route('tenants.edit', $tenant))
             ->assertInertia(fn (AssertableInertia $page) => $page->where('can.delete', true));
         $this->assertDatabaseCount('audit_logs', 0);
+    }
+
+    public function test_all_scope_manager_sees_every_tenant_of_the_landlord_and_can_lease_any_unit(): void
+    {
+        [$landlord, $unitA, $unitB] = $this->portfolio();
+        $leased = Tenant::factory()->for($landlord)->create();
+        Lease::factory()->for($unitA)->for($leased)->create();
+        $unleased = Tenant::factory()->for($landlord)->create();
+        $foreign = Tenant::factory()->create();
+        $manager = $this->createManager($landlord, ManagerScope::All, [LandlordPermission::TenantsView, LandlordPermission::LeasesManage])->manager;
+
+        $this->actingAs($manager)->get(route('tenants.index'))
+            ->assertInertia(fn (AssertableInertia $page) => $page->has('tenants', 2));
+        $this->actingAs($manager)->get(route('tenants.show', $foreign))->assertForbidden();
+
+        $this->actingAs($manager)->post(route('leases.store'), [
+            'unit_id' => $unitB->id, 'tenant_id' => $unleased->id, 'starts_on' => '2027-02-01',
+            'ends_on' => '2028-01-31', 'period' => 'annual', 'rent' => '1,000,000',
+        ])->assertRedirect(route('tenants.show', $unleased));
+
+        $this->assertSame(1, Lease::query()->where('tenant_id', $unleased->id)->where('unit_id', $unitB->id)->count());
+        $this->assertSame(1, AuditLog::query()->where('action', 'lease.created')->where('actor_user_id', $manager->id)->count());
+    }
+
+    public function test_manager_created_tenant_disappears_once_leased_only_outside_scope(): void
+    {
+        [$landlord, $unitA, $unitB] = $this->portfolio();
+        $manager = $this->selectedManager($landlord, $unitA, [LandlordPermission::TenantsView]);
+        $tenant = Tenant::factory()->for($landlord)->create(['created_by_user_id' => $manager->id]);
+
+        $this->actingAs($manager)->get(route('tenants.show', $tenant))->assertOk();
+
+        Lease::factory()->for($unitB)->for($tenant)->create();
+
+        $this->actingAs($manager)->get(route('tenants.show', $tenant))->assertForbidden();
+        $this->actingAs($manager)->get(route('tenants.index'))
+            ->assertInertia(fn (AssertableInertia $page) => $page->has('tenants', 0));
     }
 }

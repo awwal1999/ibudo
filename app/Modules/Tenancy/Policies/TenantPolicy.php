@@ -26,9 +26,14 @@ class TenantPolicy
         return $this->grantsOn($user, $tenant, LandlordPermission::TenantsView);
     }
 
+    /**
+     * Editing a tenant means seeing it, so tenants.view is required too (defense in depth: the manager
+     * form enforces the dependency, but stored permissions are not re-validated).
+     */
     public function update(User $user, Tenant $tenant): bool
     {
-        return $this->grantsOn($user, $tenant, LandlordPermission::TenantsEdit);
+        return $this->grants($user, LandlordPermission::TenantsView)
+            && $this->grantsOn($user, $tenant, LandlordPermission::TenantsEdit);
     }
 
     public function delete(User $user, Tenant $tenant): bool

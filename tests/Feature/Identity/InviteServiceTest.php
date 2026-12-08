@@ -312,4 +312,19 @@ class InviteServiceTest extends TestCase
         $this->assertTrue($otherPhone->fresh()?->isPending());
         $this->assertTrue($targeted->fresh()?->isPending());
     }
+
+    public function test_superseding_is_scoped_to_the_landlord(): void
+    {
+        $first = Landlord::factory()->create();
+        $second = Landlord::factory()->create();
+        $service = app(InviteService::class);
+        $targeted = $service->create($first->owner, $first->id, Role::Manager, self::PHONE, null, 'tenant', 42);
+        $targetless = $service->create($first->owner, $first->id, Role::Manager, self::PHONE);
+
+        $service->create($second->owner, $second->id, Role::Manager, self::PHONE, null, 'tenant', 42);
+        $service->create($second->owner, $second->id, Role::Manager, self::PHONE);
+
+        $this->assertTrue($targeted->fresh()?->isPending());
+        $this->assertTrue($targetless->fresh()?->isPending());
+    }
 }

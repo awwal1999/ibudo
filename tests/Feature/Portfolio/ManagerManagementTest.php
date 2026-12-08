@@ -374,4 +374,22 @@ class ManagerManagementTest extends TestCase
 
         $this->assertSame(0, AuditLog::query()->where('action', 'manager.invite_resent')->count());
     }
+
+    public function test_owner_cannot_touch_another_landlords_assignments_or_invites(): void
+    {
+        $a = $this->createLandlord();
+        $b = $this->createLandlord();
+        $assignment = $this->createManager($a, ManagerScope::All, [LandlordPermission::TenantsView]);
+        $invite = Invite::factory()->create(['landlord_id' => $a->id, 'inviter_user_id' => $a->owner_user_id]);
+
+        $this->actingAs($b->owner)->get(route('managers.edit', $assignment))->assertForbidden();
+        $this->actingAs($b->owner)->put(route('managers.update', $assignment), ['scope' => 'all', 'permissions' => []])->assertForbidden();
+        $this->actingAs($b->owner)->delete(route('managers.destroy', $assignment))->assertForbidden();
+        $this->actingAs($b->owner)->delete(route('manager-invites.destroy', $invite))->assertNotFound();
+
+        $this->assertNull($assignment->fresh()?->revoked_at);
+        $this->assertSame(['tenants.view'], $assignment->fresh()?->permissions);
+        $this->assertNull($invite->fresh()?->revoked_at);
+        $this->assertDatabaseCount('audit_logs', 0);
+    }
 }
