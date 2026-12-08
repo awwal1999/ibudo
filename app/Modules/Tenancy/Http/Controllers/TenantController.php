@@ -13,6 +13,7 @@ use App\Modules\Portfolio\Access\CurrentLandlord;
 use App\Modules\Portfolio\Access\LandlordAccess;
 use App\Modules\Portfolio\Access\ManagerAudit;
 use App\Modules\Portfolio\Enums\LandlordPermission;
+use App\Modules\Tenancy\Contracts\TenantPaymentHistory;
 use App\Modules\Tenancy\Enums\LeaseStatus;
 use App\Modules\Tenancy\Http\Requests\TenantRequest;
 use App\Modules\Tenancy\Models\Lease;
@@ -86,7 +87,7 @@ class TenantController extends Controller
         return to_route('tenants.show', $tenant);
     }
 
-    public function show(Request $request, Tenant $tenant): Response
+    public function show(Request $request, Tenant $tenant, TenantPaymentHistory $history): Response
     {
         Gate::authorize('view', $tenant);
 
@@ -124,6 +125,8 @@ class TenantController extends Controller
                 'invite' => Gate::allows('invite', $tenant),
             ],
             'invite' => $this->pendingInvite($tenant),
+            // Payment behaviour is payment data: the payments list rule (tenants.view is already required here).
+            'payment_history' => $scope->grants(LandlordPermission::PaymentsView) ? $history->for($tenant, $scope) : null,
         ]);
     }
 

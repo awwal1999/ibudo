@@ -107,3 +107,22 @@ export type LateFeeSettings = {
     grace_days: number;
     recurring: boolean;
 };
+
+export type PaymentEventRow = {
+    id: number;
+    kind: 'on_time' | 'late' | 'partial' | 'overdue';
+    kind_label: string;
+    days_late: number;
+    amount: Money;
+    occurred_on: string;
+    lease_id: number;
+    unit_label: string;
+    property_name: string;
+};
+
+export type PaymentHistory = {
+    on_time: number;
+    late: number;
+    average_days_late: string | null;
+    events: PaymentEventRow[];
+};
