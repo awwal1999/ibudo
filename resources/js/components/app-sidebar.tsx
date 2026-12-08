@@ -1,6 +1,7 @@
 import { Link, usePage } from '@inertiajs/react';
-import { Building2, LayoutGrid, Users } from 'lucide-react';
+import { Building2, House, LayoutGrid, UserCog, Users } from 'lucide-react';
 import AppLogo from '@/components/app-logo';
+import { LandlordSwitcher } from '@/components/landlord-switcher';
 import { NavMain } from '@/components/nav-main';
 import { NavUser } from '@/components/nav-user';
 import {
@@ -13,28 +14,52 @@ import {
     SidebarMenuItem,
 } from '@/components/ui/sidebar';
 import { dashboard } from '@/routes';
+import { index as managersIndex } from '@/routes/managers';
 import { index as propertiesIndex } from '@/routes/properties';
+import { homes as myHomes } from '@/routes/tenant';
 import { index as tenantsIndex } from '@/routes/tenants';
-import type { Auth, NavItem } from '@/types';
+import type { NavItem } from '@/types';
 
 export function AppSidebar() {
-    const { auth } = usePage<{ auth: Auth }>().props;
+    const { auth, landlord } = usePage().props;
+    const role = auth.activeRole;
+    const isOwner = role === 'landlord';
+    const permissions = landlord?.permissions ?? [];
 
-    const mainNavItems: NavItem[] = [
-        { title: 'Dashboard', href: dashboard(), icon: LayoutGrid },
-    ];
+    const mainNavItems: NavItem[] = [];
 
-    if (auth.activeRole === 'landlord') {
+    if (role === 'tenant') {
+        mainNavItems.push({ title: 'My homes', href: myHomes(), icon: House });
+    } else {
+        mainNavItems.push({
+            title: 'Dashboard',
+            href: dashboard(),
+            icon: LayoutGrid,
+        });
+    }
+
+    if (role === 'landlord' || role === 'manager') {
         mainNavItems.push({
             title: 'Properties',
             href: propertiesIndex(),
             icon: Building2,
         });
-        mainNavItems.push({
-            title: 'Tenants',
-            href: tenantsIndex(),
-            icon: Users,
-        });
+
+        if (isOwner || permissions.includes('tenants.view')) {
+            mainNavItems.push({
+                title: 'Tenants',
+                href: tenantsIndex(),
+                icon: Users,
+            });
+        }
+
+        if (isOwner) {
+            mainNavItems.push({
+                title: 'Managers',
+                href: managersIndex(),
+                icon: UserCog,
+            });
+        }
     }
 
     return (
@@ -49,6 +74,9 @@ export function AppSidebar() {
                         </SidebarMenuButton>
                     </SidebarMenuItem>
                 </SidebarMenu>
+                {role === 'manager' && landlord && (
+                    <LandlordSwitcher landlord={landlord} />
+                )}
             </SidebarHeader>
 
             <SidebarContent>

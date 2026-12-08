@@ -52,4 +52,38 @@ class RouteInventoryTest extends TestCase
 
         $this->assertGreaterThan(0, $checked);
     }
+
+    public function test_phase_2b_routes_exist_with_their_guards(): void
+    {
+        $expected = [
+            'managers.index' => ['landlord.context'],
+            'managers.create' => ['landlord.context'],
+            'managers.store' => ['landlord.context', 'throttle:10,1'],
+            'managers.edit' => ['landlord.context'],
+            'managers.update' => ['landlord.context'],
+            'managers.destroy' => ['landlord.context'],
+            'manager-invites.resend' => ['landlord.context', 'throttle:10,1'],
+            'manager-invites.destroy' => ['landlord.context'],
+            'tenants.invite.store' => ['landlord.context', 'throttle:10,1'],
+            'tenants.invite.destroy' => ['landlord.context'],
+            'landlord-context.edit' => ['auth', 'phone.verified', 'active.role:manager'],
+            'landlord-context.update' => ['auth', 'phone.verified', 'active.role:manager'],
+            'tenant.homes' => ['auth', 'phone.verified', 'active.role:tenant'],
+            'invites.show' => ['throttle:30,1'],
+            'invites.accept' => ['auth', 'phone.verified', 'throttle:10,1'],
+            'invites.register' => ['guest', 'throttle:30,1'],
+            'invites.register.store' => ['guest', 'throttle:6,1'],
+        ];
+
+        foreach ($expected as $name => $middleware) {
+            $route = Route::getRoutes()->getByName($name);
+            $this->assertNotNull($route, "Route [{$name}] is missing");
+
+            foreach ($middleware as $required) {
+                $this->assertContains($required, $route->gatherMiddleware(), "{$name} is missing {$required}");
+            }
+        }
+
+        $this->assertNotContains('auth', Route::getRoutes()->getByName('invites.show')?->gatherMiddleware() ?? []);
+    }
 }
