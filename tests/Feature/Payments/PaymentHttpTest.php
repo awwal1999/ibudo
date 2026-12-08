@@ -189,4 +189,13 @@ class PaymentHttpTest extends TestCase
         $this->assertSame(0, Payment::count());
         $this->assertSame(0, AuditLog::query()->where('action', 'payment.recorded')->count());
     }
+
+    public function test_a_non_numeric_id_is_not_found(): void
+    {
+        $owner = $this->createLandlord()->owner;
+
+        $this->actingAs($owner)->post('/payments/abc/reverse', ['reason' => 'x'])->assertNotFound();
+        $this->actingAs($owner)->get('/payments/abc/proof')->assertNotFound();
+        $this->actingAs($owner)->post('/leases/abc/payments', ['amount' => '1'])->assertNotFound();
+    }
 }

@@ -108,4 +108,13 @@ class ChargeTemplateHttpTest extends TestCase
         $this->assertModelExists($template);
         $this->assertSame(0, AuditLog::query()->where('action', 'like', 'charge_template.%')->count());
     }
+
+    public function test_a_non_numeric_id_is_not_found(): void
+    {
+        $owner = $this->createLandlord()->owner;
+
+        $this->actingAs($owner)->put('/charge-templates/abc', ['name' => 'X', 'amount' => '1'])->assertNotFound();
+        $this->actingAs($owner)->delete('/charge-templates/abc')->assertNotFound();
+        $this->actingAs($owner)->post('/invoices/abc/void')->assertNotFound();
+    }
 }
