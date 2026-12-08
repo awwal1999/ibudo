@@ -15,10 +15,27 @@ final class AcceptInvite
      * @throws InviteUnavailableException
      * @throws InvitePhoneMismatchException
      */
-    public function handle(Invite $invite, User $user): Invite
+    public function handle(Invite $invite, string $token, User $user): Invite
     {
-        return DB::transaction(function () use ($invite, $user): Invite {
+        try {
+            return $this->accept($invite, $token, $user);
+        } catch (\Throwable $e) {
+            // The transaction rolled back; drop any role state cached on the passed model.
+            $user->unsetRelation('roles');
+            $user->forgetCachedPermissions();
+
+            throw $e;
+        }
+    }
+
+    private function accept(Invite $invite, string $token, User $user): Invite
+    {
+        return DB::transaction(function () use ($invite, $token, $user): Invite {
             $locked = Invite::query()->whereKey($invite->id)->lockForUpdate()->firstOrFail();
+
+            if (! hash_equals($locked->token_hash, Invite::hashToken($token))) {
+                throw InviteUnavailableException::forStatus(InviteStatus::Pending);
+            }
 
             if ($locked->accepted_at !== null) {
                 if ($locked->accepted_user_id === $user->id) {

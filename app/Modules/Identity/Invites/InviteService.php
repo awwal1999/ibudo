@@ -43,6 +43,13 @@ final class InviteService
             throw new InvalidArgumentException("Role [{$role->value}] cannot be invited.");
         }
 
+        if (preg_match('/^\+[1-9]\d{7,14}\z/', $phone) !== 1) {
+            throw new InvalidArgumentException('Phone must be in E.164 format.');
+        }
+
+        // Fail fast: resolve the handler before anything is written or revoked.
+        $this->handlers->for($role);
+
         $token = Str::random(self::TOKEN_LENGTH);
 
         $invite = DB::transaction(function () use ($inviter, $landlordId, $role, $phone, $email, $targetType, $targetId, $payload, $token): Invite {
@@ -85,15 +92,22 @@ final class InviteService
      */
     public function resend(Invite $invite): Invite
     {
-        if ($invite->accepted_at !== null || $invite->revoked_at !== null) {
-            throw new LogicException('Only open invites can be resent.');
-        }
-
         $token = Str::random(self::TOKEN_LENGTH);
-        $invite->forceFill([
-            'token_hash' => Invite::hashToken($token),
-            'expires_at' => now()->addDays(self::TTL_DAYS),
-        ])->save();
+
+        DB::transaction(function () use ($invite, $token): void {
+            $locked = Invite::query()->whereKey($invite->id)->lockForUpdate()->firstOrFail();
+
+            if ($locked->accepted_at !== null || $locked->revoked_at !== null) {
+                throw new LogicException('Only open invites can be resent.');
+            }
+
+            $locked->forceFill([
+                'token_hash' => Invite::hashToken($token),
+                'expires_at' => now()->addDays(self::TTL_DAYS),
+            ])->save();
+
+            $invite->setRawAttributes($locked->getAttributes(), true);
+        });
 
         $this->deliver($invite, $token);
 
