@@ -4,9 +4,9 @@ import { Button } from '@/components/ui/button';
 import { create, index, show } from '@/routes/properties';
 import type { PropertySummary } from '@/types';
 
-type Props = { properties: PropertySummary[] };
+type Props = { properties: PropertySummary[]; can: { create: boolean } };
 
-export default function PropertiesIndex({ properties }: Props) {
+export default function PropertiesIndex({ properties, can }: Props) {
     return (
         <>
             <Head title="Properties" />
@@ -16,15 +16,18 @@ export default function PropertiesIndex({ properties }: Props) {
                         title="Properties"
                         description="Buildings and houses you rent out"
                     />
-                    <Button asChild>
-                        <Link href={create()}>Add property</Link>
-                    </Button>
+                    {can.create && (
+                        <Button asChild>
+                            <Link href={create()}>Add property</Link>
+                        </Button>
+                    )}
                 </div>
 
                 {properties.length === 0 ? (
                     <p className="text-sm text-muted-foreground">
-                        No properties yet. Add your first property to start
-                        adding units and tenants.
+                        {can.create
+                            ? 'No properties yet. Add your first property to start adding units and tenants.'
+                            : 'No properties to show yet.'}
                     </p>
                 ) : (
                     <table className="w-full text-left text-sm">

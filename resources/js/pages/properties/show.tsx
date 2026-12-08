@@ -10,9 +10,13 @@ import { store as storeUnit } from '@/routes/properties/units';
 import { edit as editUnit } from '@/routes/units';
 import type { PropertyDetail, UnitRow } from '@/types';
 
-type Props = { property: PropertyDetail; units: UnitRow[] };
+type Props = {
+    property: PropertyDetail;
+    units: UnitRow[];
+    can: { update: boolean; manage_units: boolean; create_lease: boolean };
+};
 
-export default function PropertiesShow({ property, units }: Props) {
+export default function PropertiesShow({ property, units, can }: Props) {
     return (
         <>
             <Head title={property.name} />
@@ -22,9 +26,11 @@ export default function PropertiesShow({ property, units }: Props) {
                         title={property.name}
                         description={`${property.type_label} · ${property.address}`}
                     />
-                    <Button variant="outline" asChild>
-                        <Link href={edit(property.id)}>Edit</Link>
-                    </Button>
+                    {can.update && (
+                        <Button variant="outline" asChild>
+                            <Link href={edit(property.id)}>Edit</Link>
+                        </Button>
+                    )}
                 </div>
 
                 <section className="space-y-4">
@@ -55,7 +61,7 @@ export default function PropertiesShow({ property, units }: Props) {
                                                 <Badge>
                                                     {unit.tenant_name}
                                                 </Badge>
-                                            ) : (
+                                            ) : can.create_lease ? (
                                                 <Link
                                                     href={createLease({
                                                         query: {
@@ -66,15 +72,21 @@ export default function PropertiesShow({ property, units }: Props) {
                                                 >
                                                     Vacant · add lease
                                                 </Link>
+                                            ) : (
+                                                <span className="text-sm text-muted-foreground">
+                                                    Vacant
+                                                </span>
                                             )}
                                         </td>
                                         <td className="py-2 text-right">
-                                            <Link
-                                                href={editUnit(unit.id)}
-                                                className="text-sm hover:underline"
-                                            >
-                                                Edit
-                                            </Link>
+                                            {can.manage_units && (
+                                                <Link
+                                                    href={editUnit(unit.id)}
+                                                    className="text-sm hover:underline"
+                                                >
+                                                    Edit
+                                                </Link>
+                                            )}
                                         </td>
                                     </tr>
                                 ))}
@@ -82,26 +94,30 @@ export default function PropertiesShow({ property, units }: Props) {
                         </table>
                     )}
 
-                    <Form
-                        {...storeUnit.form(property.id)}
-                        resetOnSuccess
-                        className="flex max-w-md items-start gap-2"
-                    >
-                        {({ processing, errors }) => (
-                            <>
-                                <div className="flex-1 space-y-1">
-                                    <Input
-                                        name="label"
-                                        required
-                                        placeholder="Flat 2B"
-                                        aria-label="Unit label"
-                                    />
-                                    <InputError message={errors.label} />
-                                </div>
-                                <Button disabled={processing}>Add unit</Button>
-                            </>
-                        )}
-                    </Form>
+                    {can.manage_units && (
+                        <Form
+                            {...storeUnit.form(property.id)}
+                            resetOnSuccess
+                            className="flex max-w-md items-start gap-2"
+                        >
+                            {({ processing, errors }) => (
+                                <>
+                                    <div className="flex-1 space-y-1">
+                                        <Input
+                                            name="label"
+                                            required
+                                            placeholder="Flat 2B"
+                                            aria-label="Unit label"
+                                        />
+                                        <InputError message={errors.label} />
+                                    </div>
+                                    <Button disabled={processing}>
+                                        Add unit
+                                    </Button>
+                                </>
+                            )}
+                        </Form>
+                    )}
                 </section>
             </div>
         </>
