@@ -1,0 +1,36 @@
+# Phase 2a: deferred review items and Phase 2b readiness
+
+Collected from Phase 2a task reviews and the final review. Pick up when planning the phase named.
+
+## Decisions needed (business rules, check with Margaret)
+- **Early-ended leases:** `EndLease` keeps the contract `ends_on`. Suggested: add nullable `terminated_on` set by EndLease; billing, arrears and overlap use `coalesce(terminated_on, ends_on)`. Must be decided before Phase 3 planning. Overlap check currently ignores ended leases (backdated/ended leases can overlap); fix together.
+- **Manager powers (2b):** can managers create or edit properties and units? No `properties.*` permission key exists yet.
+- **Manager tenant visibility (2b):** property-scoped managers see which tenants? (leased in scoped property / created by them / all under tenants.view)
+
+## Phase 2b design notes (from final review)
+1. Landlord routes: `active.role:landlord` -> `landlord,manager`. `ResolveCurrentLandlord` branches: owners lazy-create; managers pick landlord from session (switcher), re-checked each request against an assignment with `revoked_at IS NULL`. Managers never lazy-create a Landlord. Dashboard uses the same resolver (single `LandlordContext::resolve(Request)`).
+2. `LandlordAccess` gains a property dimension: `allows(User, int $landlordId, LandlordPermission, ?int $propertyId = null)` or `allowsOn(User, Model, perm)`; load the assignment once per request (scoped service caches it).
+3. Property/unit policies are owner-only; `view` must allow managers on scoped properties.
+4. Central visibility scope (`Property::visibleTo($access)`, same for Unit/Tenant/Lease) applied to all list queries, LeaseController create/store lookups, TenantController::show leases, LandlordOverview.
+5. `can.*` props per page; sidebar items gated by permission; shared `landlord` prop gains the list of accessible landlords for the switcher.
+6. Tenant linking: tenant-role path via `tenants.user_id`, not through `landlord.context`; one user can be tenant of many landlords (phone unique per landlord only).
+7. Audit manager actions on a landlord's behalf (actor_user_id, landlord_id).
+8. Break Portfolio <-> Tenancy cycle: register `Unit::leases/activeLease` from TenancyServiceProvider via `resolveRelationUsing`, or move occupancy into a Tenancy query.
+9. `can_manage` flag for lease buttons; status badge label casing; unit label uniqueness case-insensitive (`lower(label)`); test for shared `landlord` prop null case; Task 5 test gaps (sibling phone collision on update, email validation).
+
+## Phase 3 (Ledger + Billing)
+- Money: cap user amounts to ~12 naira digits (JS 2^53 and percentageBps overflow); `MoneyCast::set(null)` for nullable money columns; `toDecimalString(PHP_INT_MIN)`.
+- Currency hardcoded NGN in LeaseRequest validation text, ₦ label, formatMoney 2-decimals assumption.
+- Date/period sanity limits on leases (year bounds, period vs length).
+- Upcoming lease shows vacant until sync runs (derive occupancy from dates?).
+- Ending-soon list capped at 10 without truncation hint.
+- Late-fee columns on leases (spec) land in Phase 3.
+
+## Phase 7 (Admin)
+- `audit_logs.landlord_id` nullOnDelete vs append-only semantics.
+
+## Phase 8 (Production)
+- DatabaseSeeder known-password landlord: guard to local/testing.
+- Composite FKs for landlord_id consistency (`units (property_id, landlord_id)`, leases).
+- Scheduler: `schedule:run` cron; `->onOneServer()` with multiple servers; sync swallows unique conflicts (report to Sentry).
+- Sequential IDs: 403 vs 404 reveals existence; consider ULID route keys.
