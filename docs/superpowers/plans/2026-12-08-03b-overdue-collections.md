@@ -61,6 +61,10 @@ Implemented now as described; each is isolated so a different answer changes one
 - **Double-clicked waive (review M8, not changed):** the second request is correctly refused with "This late fee is already waived." after the success toast; the Inertia form is disabled while processing, so this needs a deliberate double submit. No idempotency key added.
 - **Late fee after an on-time payment recorded late (final review I1, decision 9, pending Margaret):** the fee is charged and the payment shows as `partial`; the landlord can waive an unpaid fee by hand. Not changed in code because it is a fee/write-off rule.
 - **Cancelled leases (final review I2):** their overdue events stay in the append-only table but `TenantPaymentHistoryQuery` excludes cancelled leases (`Lease::scopeNotCancelled`), so history never shows debts of a lease entered by mistake.
+- **Scheduler ordering (final review M1, not changed):** mark-overdue at 00:15 assumes generation (00:10) finishes within 5 minutes; if not, that night's new invoices keep the right status but their overdue event and fees slip one day.
+- **Late-fee permission as a validation rule (final review M5, not changed):** a manager without `charges.manage` gets a 422 field error instead of a 403 on the lease form; the section is hidden for them.
+- **Re-payment after reversal event pin (review M2 part 2, not added):** the accepted-risk wording was ambiguous about which events stay live, so a test would pin a guess; add it when the behaviour is decided.
+- **Per-task Minors not touched (final review triage):** extra tests (quarterly recurrence, void branch of waive, reversal catch-up, NoPaymentHistory), query tuning, input-state-on-type-change, duplicated month and year code. None blocks merge; revisit in Phase 4.
 - **Currency is NGN everywhere** (dashboard filters on the landlord currency; mixed currencies out of scope).
 
 ## Deferred

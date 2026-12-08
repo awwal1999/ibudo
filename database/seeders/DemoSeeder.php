@@ -34,8 +34,8 @@ class DemoSeeder extends Seeder
 
     public function run(): void
     {
-        if (app()->environment('production')) {
-            throw new RuntimeException('DemoSeeder must not run in production.');
+        if (! app()->environment(['local', 'testing'])) {
+            throw new RuntimeException('DemoSeeder only runs in the local and testing environments.');
         }
 
         $this->call(DatabaseSeeder::class);

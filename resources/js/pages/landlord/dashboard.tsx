@@ -68,7 +68,8 @@ function PeriodCard({ period }: { period: CollectionsPeriod }) {
                     {formatMoney(period.collected)}
                 </div>
                 <p className="text-xs text-muted-foreground">
-                    received · {formatMoney(period.expected)} due
+                    received, against {formatMoney(period.expected)} that was
+                    due in this period. Payments count by the date received.
                 </p>
             </CardContent>
         </Card>

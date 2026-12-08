@@ -18,7 +18,7 @@ export const paymentStatusVariant: Record<PaymentStatus, BadgeVariant> = {
 
 /** One sentence for a lease's late-fee rule, for landlords and tenants. */
 export function describeLateFee(fee: LateFeeSettings): string {
-    if (fee.type === 'none') {
+    if (fee.type === 'none' || (fee.type === 'flat' && !fee.amount)) {
         return 'No late fee.';
     }
 
