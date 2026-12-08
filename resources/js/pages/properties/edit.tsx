@@ -1,4 +1,5 @@
-import { Form, Head } from '@inertiajs/react';
+import { Form, Head, usePage } from '@inertiajs/react';
+import ConfirmAction from '@/components/confirm-action';
 import Heading from '@/components/heading';
 import InputError from '@/components/input-error';
 import { Button } from '@/components/ui/button';
@@ -10,6 +11,7 @@ import type { Option, PropertyDetail } from '@/types';
 type Props = { property: PropertyDetail; types: Option[] };
 
 export default function PropertiesEdit({ property, types }: Props) {
+    const { errors } = usePage().props;
     return (
         <>
             <Head title={`Edit ${property.name}`} />
@@ -63,16 +65,17 @@ export default function PropertiesEdit({ property, types }: Props) {
                     )}
                 </Form>
 
-                <Form {...destroy.form(property.id)} className="border-t pt-6">
-                    {({ processing, errors }) => (
-                        <div className="space-y-2">
-                            <Button variant="destructive" disabled={processing}>
-                                Delete property
-                            </Button>
-                            <InputError message={errors.property} />
-                        </div>
-                    )}
-                </Form>
+                <div className="space-y-2 border-t pt-6">
+                    <ConfirmAction
+                        form={destroy.form(property.id)}
+                        triggerLabel="Delete property"
+                        title="Delete property?"
+                        description={`This permanently deletes ${property.name}. This cannot be undone.`}
+                        confirmLabel="Delete property"
+                        testId="delete-property"
+                    />
+                    <InputError message={errors.property} />
+                </div>
             </div>
         </>
     );

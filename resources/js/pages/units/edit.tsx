@@ -1,4 +1,5 @@
-import { Form, Head, Link } from '@inertiajs/react';
+import { Form, Head, Link, usePage } from '@inertiajs/react';
+import ConfirmAction from '@/components/confirm-action';
 import Heading from '@/components/heading';
 import InputError from '@/components/input-error';
 import { Button } from '@/components/ui/button';
@@ -13,6 +14,7 @@ type Props = {
 };
 
 export default function UnitsEdit({ unit, property }: Props) {
+    const { errors } = usePage().props;
     return (
         <>
             <Head title={`Edit ${unit.label}`} />
@@ -46,16 +48,17 @@ export default function UnitsEdit({ unit, property }: Props) {
                         </>
                     )}
                 </Form>
-                <Form {...destroy.form(unit.id)} className="border-t pt-6">
-                    {({ processing, errors }) => (
-                        <div className="space-y-2">
-                            <Button variant="destructive" disabled={processing}>
-                                Delete unit
-                            </Button>
-                            <InputError message={errors.unit} />
-                        </div>
-                    )}
-                </Form>
+                <div className="space-y-2 border-t pt-6">
+                    <ConfirmAction
+                        form={destroy.form(unit.id)}
+                        triggerLabel="Delete unit"
+                        title="Delete unit?"
+                        description={`This permanently deletes unit ${unit.label}. This cannot be undone.`}
+                        confirmLabel="Delete unit"
+                        testId="delete-unit"
+                    />
+                    <InputError message={errors.unit} />
+                </div>
             </div>
         </>
     );

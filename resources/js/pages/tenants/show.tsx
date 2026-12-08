@@ -1,4 +1,5 @@
-import { Form, Head, Link } from '@inertiajs/react';
+import { Head, Link, usePage } from '@inertiajs/react';
+import ConfirmAction from '@/components/confirm-action';
 import Heading from '@/components/heading';
 import InputError from '@/components/input-error';
 import { Badge } from '@/components/ui/badge';
@@ -17,6 +18,8 @@ const statusVariant = {
 } as const;
 
 export default function TenantsShow({ tenant, leases }: Props) {
+    const { errors } = usePage().props;
+
     return (
         <>
             <Head title={tenant.name} />
@@ -53,6 +56,7 @@ export default function TenantsShow({ tenant, leases }: Props) {
 
                 <section className="space-y-4">
                     <h2 className="text-lg font-semibold">Leases</h2>
+                    <InputError message={errors.lease} />
                     {leases.length === 0 ? (
                         <p className="text-sm text-muted-foreground">
                             No leases yet.
@@ -99,29 +103,16 @@ export default function TenantsShow({ tenant, leases }: Props) {
                                         </td>
                                         <td className="py-2 text-right">
                                             {lease.can_end && (
-                                                <Form {...end.form(lease.id)}>
-                                                    {({
-                                                        processing,
-                                                        errors,
-                                                    }) => (
-                                                        <>
-                                                            <Button
-                                                                size="sm"
-                                                                variant="outline"
-                                                                disabled={
-                                                                    processing
-                                                                }
-                                                            >
-                                                                End lease
-                                                            </Button>
-                                                            <InputError
-                                                                message={
-                                                                    errors.lease
-                                                                }
-                                                            />
-                                                        </>
-                                                    )}
-                                                </Form>
+                                                <ConfirmAction
+                                                    form={end.form(lease.id)}
+                                                    triggerLabel="End lease"
+                                                    triggerSize="sm"
+                                                    variant="outline"
+                                                    title="End this lease?"
+                                                    description={`Ends ${tenant.name}'s lease on ${lease.unit_label} (${lease.property_name}), scheduled to finish on ${lease.ends_on}. The unit becomes vacant today.`}
+                                                    confirmLabel="End lease"
+                                                    testId={`end-lease-${lease.id}`}
+                                                />
                                             )}
                                         </td>
                                     </tr>
