@@ -2,8 +2,12 @@
 
 namespace App\Http\Middleware;
 
+use App\Models\User;
 use App\Modules\Portfolio\Access\CurrentLandlord;
+use App\Modules\Portfolio\Access\LandlordAccess;
+use App\Modules\Portfolio\Access\LandlordContext;
 use Illuminate\Http\Request;
+use Illuminate\Routing\Route;
 use Inertia\Middleware;
 
 class HandleInertiaRequests extends Middleware
@@ -44,12 +48,30 @@ class HandleInertiaRequests extends Middleware
                 'roles' => fn () => $request->user()?->getRoleNames()->values()->all() ?? [],
                 'activeRole' => fn () => $request->user()?->activeRole()?->value,
             ],
-            'landlord' => function () {
+            'landlord' => function () use ($request) {
                 $current = app(CurrentLandlord::class);
+                $user = $request->user();
+                $route = $request->route();
+                $inLandlordContext = $route instanceof Route
+                    && (in_array('landlord.context', $route->gatherMiddleware(), true) || $route->getName() === 'dashboard');
 
-                return $current->isResolved()
-                    ? ['id' => $current->get()->id, 'display_name' => $current->get()->display_name]
-                    : null;
+                if (! $inLandlordContext || ! $current->isResolved() || ! $user instanceof User) {
+                    return null;
+                }
+
+                $scope = app(LandlordAccess::class)->forUser($user);
+
+                if ($scope === null) {
+                    return null;
+                }
+
+                return [
+                    'id' => $current->get()->id,
+                    'display_name' => $current->get()->display_name,
+                    'role' => $scope->owner ? 'owner' : 'manager',
+                    'permissions' => $scope->permissionValues(),
+                    'accessible' => app(LandlordContext::class)->accessible($user),
+                ];
             },
             'sidebarOpen' => ! $request->hasCookie('sidebar_state') || $request->cookie('sidebar_state') === 'true',
         ];

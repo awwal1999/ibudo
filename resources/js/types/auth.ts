@@ -28,7 +28,13 @@ export type TwoFactorSecretKey = {
     secretKey: string;
 };
 
-export type LandlordContext = {
+export type LandlordSummary = {
     id: number;
     display_name: string;
+};
+
+export type LandlordContext = LandlordSummary & {
+    role: 'owner' | 'manager';
+    permissions: string[];
+    accessible: LandlordSummary[];
 };

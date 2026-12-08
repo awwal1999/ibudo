@@ -2,7 +2,8 @@
 
 namespace App\Modules\Tenancy\Queries;
 
-use App\Modules\Portfolio\Models\Landlord;
+use App\Modules\Portfolio\Access\AccessScope;
+use App\Modules\Portfolio\Enums\LandlordPermission;
 use App\Modules\Portfolio\Models\Property;
 use App\Modules\Portfolio\Models\Unit;
 use App\Modules\Tenancy\Enums\LeaseStatus;
@@ -15,23 +16,25 @@ final class LandlordOverview
     public const ENDING_SOON_DAYS = 60;
 
     /**
-     * @return array{properties: int, units: int, occupied_units: int, vacant_units: int, tenants: int, offline_tenants: int, active_leases: int, ending_soon: list<array{lease_id: int, tenant_id: int, tenant_name: string, unit_label: string, property_name: string, ends_on: string}>}
+     * Portfolio figures limited to what the scope can see. Tenant figures need tenants.view.
+     *
+     * @return array{properties: int, units: int, occupied_units: int, vacant_units: int, tenants: int, offline_tenants: int, active_leases: int, can_view_tenants: bool, ending_soon: list<array{lease_id: int, tenant_id: int, tenant_name: string, unit_label: string, property_name: string, ends_on: string}>}
      */
-    public function for(Landlord $landlord): array
+    public function for(AccessScope $scope): array
     {
-        $id = $landlord->id;
         $today = BusinessDate::today();
+        $canViewTenants = $scope->grants(LandlordPermission::TenantsView);
 
-        $units = Unit::query()->where('landlord_id', $id)->count();
-        $activeLeases = Lease::query()->where('landlord_id', $id)->where('status', LeaseStatus::Active->value);
+        $units = Unit::query()->visibleTo($scope)->count();
+        $activeLeases = Lease::query()->visibleTo($scope)->where('leases.status', LeaseStatus::Active->value);
         // The leases_one_active_per_unit index guarantees one active lease per unit,
         // so the active lease count is also the occupied unit count.
         $activeCount = (clone $activeLeases)->count();
 
-        $endingSoon = array_values((clone $activeLeases)
-            ->whereBetween('ends_on', [$today->toDateString(), $today->addDays(self::ENDING_SOON_DAYS)->toDateString()])
+        $endingSoon = ! $canViewTenants ? [] : array_values((clone $activeLeases)
+            ->whereBetween('leases.ends_on', [$today->toDateString(), $today->addDays(self::ENDING_SOON_DAYS)->toDateString()])
             ->with(['tenant', 'unit.property'])
-            ->orderBy('ends_on')
+            ->orderBy('leases.ends_on')
             ->limit(10)
             ->get()
             ->map(fn (Lease $lease) => [
@@ -45,13 +48,14 @@ final class LandlordOverview
             ->all());
 
         return [
-            'properties' => Property::query()->where('landlord_id', $id)->count(),
+            'properties' => Property::query()->visibleTo($scope)->count(),
             'units' => $units,
             'occupied_units' => $activeCount,
             'vacant_units' => $units - $activeCount,
-            'tenants' => Tenant::query()->where('landlord_id', $id)->count(),
-            'offline_tenants' => Tenant::query()->where('landlord_id', $id)->whereNull('user_id')->count(),
+            'tenants' => $canViewTenants ? Tenant::query()->visibleTo($scope)->count() : 0,
+            'offline_tenants' => $canViewTenants ? Tenant::query()->visibleTo($scope)->whereNull('tenants.user_id')->count() : 0,
             'active_leases' => $activeCount,
+            'can_view_tenants' => $canViewTenants,
             'ending_soon' => $endingSoon,
         ];
     }

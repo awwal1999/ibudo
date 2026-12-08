@@ -2,12 +2,22 @@
 
 namespace Tests\Feature;
 
+use App\Modules\Portfolio\Http\Controllers\LandlordContextController;
 use Illuminate\Routing\Route as RoutingRoute;
 use Illuminate\Support\Facades\Route;
 use Tests\TestCase;
 
 class RouteInventoryTest extends TestCase
 {
+    /**
+     * Portfolio/Tenancy controllers that deliberately run outside landlord.context, with the role gate they need.
+     *
+     * @var array<class-string, string>
+     */
+    private const OUTSIDE_LANDLORD_CONTEXT = [
+        LandlordContextController::class => 'active.role:manager',
+    ];
+
     public function test_landlord_module_routes_carry_the_full_middleware_stack(): void
     {
         $checked = 0;
@@ -23,13 +33,18 @@ class RouteInventoryTest extends TestCase
             $middleware = $route->gatherMiddleware();
             $label = $route->methods()[0].' /'.$route->uri();
 
-            foreach (['auth', 'phone.verified', 'landlord.context'] as $required) {
+            foreach (['auth', 'phone.verified'] as $required) {
                 $this->assertContains($required, $middleware, "{$label} is missing {$required}");
             }
-            $this->assertNotEmpty(
-                array_filter($middleware, fn ($m) => is_string($m) && str_starts_with($m, 'active.role:')),
-                "{$label} is missing active.role:",
-            );
+
+            if (array_key_exists($controller, self::OUTSIDE_LANDLORD_CONTEXT)) {
+                $this->assertContains(self::OUTSIDE_LANDLORD_CONTEXT[$controller], $middleware, "{$label} has the wrong role gate");
+                $this->assertNotContains('landlord.context', $middleware, "{$label} must not resolve a landlord");
+            } else {
+                $this->assertContains('active.role:landlord,manager', $middleware, "{$label} is missing active.role:landlord,manager");
+                $this->assertContains('landlord.context', $middleware, "{$label} is missing landlord.context");
+            }
+
             $checked++;
         }
 

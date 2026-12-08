@@ -2,27 +2,20 @@
 
 namespace App\Modules\Portfolio\Http\Middleware;
 
-use App\Models\User;
-use App\Modules\Portfolio\Access\CurrentLandlord;
-use App\Modules\Portfolio\Access\LandlordResolver;
+use App\Modules\Portfolio\Access\LandlordContext;
 use Closure;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
 
 class ResolveCurrentLandlord
 {
-    public function __construct(
-        private readonly CurrentLandlord $current,
-        private readonly LandlordResolver $resolver,
-    ) {}
+    public function __construct(private readonly LandlordContext $context) {}
 
     public function handle(Request $request, Closure $next): Response
     {
-        $user = $request->user();
-
-        abort_unless($user instanceof User, 403);
-
-        $this->current->set($this->resolver->forOwner($user));
+        if ($this->context->resolve($request) === null) {
+            return redirect()->route('landlord-context.edit');
+        }
 
         return $next($request);
     }

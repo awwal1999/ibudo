@@ -13,6 +13,7 @@ type Overview = {
     tenants: number;
     offline_tenants: number;
     active_leases: number;
+    can_view_tenants: boolean;
     ending_soon: {
         lease_id: number;
         tenant_id: number;
@@ -64,9 +65,9 @@ export default function LandlordDashboard({
 
                 {overview.properties === 0 ? (
                     <p className="text-sm text-muted-foreground">
-                        Start by{' '}
+                        No properties yet.{' '}
                         <Link href={propertiesIndex()} className="underline">
-                            adding a property
+                            Go to properties
                         </Link>
                         .
                     </p>
@@ -83,47 +84,55 @@ export default function LandlordDashboard({
                             value={overview.occupied_units}
                             hint={`${overview.active_leases} active leases`}
                         />
-                        <Stat
-                            label="Tenants"
-                            value={overview.tenants}
-                            hint={`${overview.offline_tenants} offline`}
-                        />
+                        {overview.can_view_tenants && (
+                            <Stat
+                                label="Tenants"
+                                value={overview.tenants}
+                                hint={`${overview.offline_tenants} offline`}
+                            />
+                        )}
                     </div>
                 )}
 
-                <section className="space-y-2">
-                    <h2 className="text-lg font-semibold">
-                        Leases ending in the next 60 days
-                    </h2>
-                    {overview.ending_soon.length === 0 ? (
-                        <p className="text-sm text-muted-foreground">None.</p>
-                    ) : (
-                        <ul className="divide-y rounded-md border text-sm">
-                            {overview.ending_soon.map((lease) => (
-                                <li
-                                    key={lease.lease_id}
-                                    className="flex items-center justify-between p-3"
-                                >
-                                    <div>
-                                        <Link
-                                            href={showTenant(lease.tenant_id)}
-                                            className="font-medium hover:underline"
-                                        >
-                                            {lease.tenant_name}
-                                        </Link>
-                                        <div className="text-muted-foreground">
-                                            {lease.property_name} ·{' '}
-                                            {lease.unit_label}
+                {overview.can_view_tenants && (
+                    <section className="space-y-2">
+                        <h2 className="text-lg font-semibold">
+                            Leases ending in the next 60 days
+                        </h2>
+                        {overview.ending_soon.length === 0 ? (
+                            <p className="text-sm text-muted-foreground">
+                                None.
+                            </p>
+                        ) : (
+                            <ul className="divide-y rounded-md border text-sm">
+                                {overview.ending_soon.map((lease) => (
+                                    <li
+                                        key={lease.lease_id}
+                                        className="flex items-center justify-between p-3"
+                                    >
+                                        <div>
+                                            <Link
+                                                href={showTenant(
+                                                    lease.tenant_id,
+                                                )}
+                                                className="font-medium hover:underline"
+                                            >
+                                                {lease.tenant_name}
+                                            </Link>
+                                            <div className="text-muted-foreground">
+                                                {lease.property_name} ·{' '}
+                                                {lease.unit_label}
+                                            </div>
                                         </div>
-                                    </div>
-                                    <div className="tabular-nums">
-                                        {lease.ends_on}
-                                    </div>
-                                </li>
-                            ))}
-                        </ul>
-                    )}
-                </section>
+                                        <div className="tabular-nums">
+                                            {lease.ends_on}
+                                        </div>
+                                    </li>
+                                ))}
+                            </ul>
+                        )}
+                    </section>
+                )}
             </div>
         </>
     );
