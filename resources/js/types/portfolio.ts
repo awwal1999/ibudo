@@ -47,6 +47,7 @@ export type LeaseRow = {
     status: 'upcoming' | 'active' | 'ended';
     status_label: string;
     can_end: boolean;
+    can_manage: boolean;
 };
 
 export type SelectOption = { id: number; label: string };

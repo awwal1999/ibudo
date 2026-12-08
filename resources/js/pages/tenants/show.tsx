@@ -9,7 +9,11 @@ import { create as createLease, end } from '@/routes/leases';
 import { edit, index } from '@/routes/tenants';
 import type { LeaseRow, TenantDetail } from '@/types';
 
-type Props = { tenant: TenantDetail; leases: LeaseRow[] };
+type Props = {
+    tenant: TenantDetail;
+    leases: LeaseRow[];
+    can: { update: boolean; create_lease: boolean };
+};
 
 const statusVariant = {
     active: 'default',
@@ -17,7 +21,7 @@ const statusVariant = {
     ended: 'outline',
 } as const;
 
-export default function TenantsShow({ tenant, leases }: Props) {
+export default function TenantsShow({ tenant, leases, can }: Props) {
     const { errors } = usePage().props;
 
     return (
@@ -39,18 +43,22 @@ export default function TenantsShow({ tenant, leases }: Props) {
                         )}
                     </div>
                     <div className="flex gap-2">
-                        <Button asChild>
-                            <Link
-                                href={createLease({
-                                    query: { tenant_id: tenant.id },
-                                })}
-                            >
-                                New lease
-                            </Link>
-                        </Button>
-                        <Button variant="outline" asChild>
-                            <Link href={edit(tenant.id)}>Edit</Link>
-                        </Button>
+                        {can.create_lease && (
+                            <Button asChild>
+                                <Link
+                                    href={createLease({
+                                        query: { tenant_id: tenant.id },
+                                    })}
+                                >
+                                    New lease
+                                </Link>
+                            </Button>
+                        )}
+                        {can.update && (
+                            <Button variant="outline" asChild>
+                                <Link href={edit(tenant.id)}>Edit</Link>
+                            </Button>
+                        )}
                     </div>
                 </div>
 
@@ -102,18 +110,21 @@ export default function TenantsShow({ tenant, leases }: Props) {
                                             </Badge>
                                         </td>
                                         <td className="py-2 text-right">
-                                            {lease.can_end && (
-                                                <ConfirmAction
-                                                    form={end.form(lease.id)}
-                                                    triggerLabel="End lease"
-                                                    triggerSize="sm"
-                                                    variant="outline"
-                                                    title="End this lease?"
-                                                    description={`Ends ${tenant.name}'s lease on ${lease.unit_label} (${lease.property_name}), scheduled to finish on ${lease.ends_on}. The unit becomes vacant today.`}
-                                                    confirmLabel="End lease"
-                                                    testId={`end-lease-${lease.id}`}
-                                                />
-                                            )}
+                                            {lease.can_end &&
+                                                lease.can_manage && (
+                                                    <ConfirmAction
+                                                        form={end.form(
+                                                            lease.id,
+                                                        )}
+                                                        triggerLabel="End lease"
+                                                        triggerSize="sm"
+                                                        variant="outline"
+                                                        title="End this lease?"
+                                                        description={`Ends ${tenant.name}'s lease on ${lease.unit_label} (${lease.property_name}), scheduled to finish on ${lease.ends_on}. The unit becomes vacant today.`}
+                                                        confirmLabel="End lease"
+                                                        testId={`end-lease-${lease.id}`}
+                                                    />
+                                                )}
                                         </td>
                                     </tr>
                                 ))}

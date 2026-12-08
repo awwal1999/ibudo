@@ -3,7 +3,11 @@
 namespace App\Modules\Tenancy\Http\Controllers;
 
 use App\Http\Controllers\Controller;
+use App\Models\User;
+use App\Modules\Portfolio\Access\AccessScope;
 use App\Modules\Portfolio\Access\CurrentLandlord;
+use App\Modules\Portfolio\Access\LandlordAccess;
+use App\Modules\Portfolio\Access\ManagerAudit;
 use App\Modules\Portfolio\Contracts\UnitOccupancy;
 use App\Modules\Portfolio\Models\Unit;
 use App\Modules\Tenancy\Actions\CreateLease;
@@ -24,16 +28,20 @@ use LogicException;
 
 class LeaseController extends Controller
 {
-    public function __construct(private readonly CurrentLandlord $current) {}
+    public function __construct(
+        private readonly CurrentLandlord $current,
+        private readonly LandlordAccess $access,
+        private readonly ManagerAudit $audit,
+    ) {}
 
     public function create(Request $request, UnitOccupancy $occupancy): Response
     {
         Gate::authorize('create', Lease::class);
 
-        $landlordId = $this->current->get()->id;
+        $scope = $this->scope($request);
 
         $unitModels = Unit::query()
-            ->where('landlord_id', $landlordId)
+            ->visibleTo($scope)
             ->with('property')
             ->get()
             ->sortBy(fn (Unit $unit) => $unit->property->name.' '.$unit->label)
@@ -46,9 +54,9 @@ class LeaseController extends Controller
         ]);
 
         $tenants = Tenant::query()
-            ->where('landlord_id', $landlordId)
+            ->visibleTo($scope)
             ->orderBy('name')
-            ->get(['id', 'name', 'phone'])
+            ->get(['tenants.id', 'tenants.name', 'tenants.phone'])
             ->map(fn (Tenant $tenant) => ['id' => $tenant->id, 'label' => "{$tenant->name} ({$tenant->phone})"]);
 
         return Inertia::render('leases/create', [
@@ -64,14 +72,15 @@ class LeaseController extends Controller
     {
         Gate::authorize('create', Lease::class);
 
+        $scope = $this->scope($request);
         $landlord = $this->current->get();
         $data = $request->validated();
 
-        $unit = Unit::query()->where('landlord_id', $landlord->id)->whereKey($data['unit_id'])->firstOrFail();
-        $tenant = Tenant::query()->where('landlord_id', $landlord->id)->whereKey($data['tenant_id'])->firstOrFail();
+        $unit = Unit::query()->visibleTo($scope)->whereKey($data['unit_id'])->firstOrFail();
+        $tenant = Tenant::query()->visibleTo($scope)->whereKey($data['tenant_id'])->firstOrFail();
 
         try {
-            $createLease->handle(
+            $lease = $createLease->handle(
                 $unit,
                 $tenant,
                 CarbonImmutable::parse($data['starts_on']),
@@ -83,14 +92,26 @@ class LeaseController extends Controller
             return back()->withErrors(['starts_on' => $e->getMessage()])->withInput();
         }
 
+        $this->audit->record($this->user($request), 'lease.created', $lease, after: [
+            'unit_id' => $unit->id,
+            'tenant_id' => $tenant->id,
+            'starts_on' => $lease->starts_on->toDateString(),
+            'ends_on' => $lease->ends_on->toDateString(),
+            'period' => $lease->period->value,
+            'rent_amount' => $lease->rent->amount,
+            'currency' => $lease->rent->currency,
+        ]);
+
         Inertia::flash('toast', ['type' => 'success', 'message' => 'Lease created.']);
 
         return to_route('tenants.show', $tenant);
     }
 
-    public function end(Lease $lease, EndLease $endLease): RedirectResponse
+    public function end(Request $request, Lease $lease, EndLease $endLease): RedirectResponse
     {
         Gate::authorize('update', $lease);
+
+        $before = ['status' => $lease->status->value];
 
         try {
             $endLease->handle($lease);
@@ -98,8 +119,23 @@ class LeaseController extends Controller
             return back()->withErrors(['lease' => $e->getMessage()]);
         }
 
+        $this->audit->record($this->user($request), 'lease.ended', $lease, $before, ['status' => $lease->status->value]);
+
         Inertia::flash('toast', ['type' => 'success', 'message' => 'Lease ended.']);
 
         return back();
+    }
+
+    private function user(Request $request): User
+    {
+        /** @var User $user */
+        $user = $request->user();
+
+        return $user;
+    }
+
+    private function scope(Request $request): AccessScope
+    {
+        return $this->access->forUserOrFail($this->user($request));
     }
 }

@@ -3,13 +3,19 @@
 namespace App\Modules\Tenancy\Http\Controllers;
 
 use App\Http\Controllers\Controller;
+use App\Models\User;
+use App\Modules\Portfolio\Access\AccessScope;
 use App\Modules\Portfolio\Access\CurrentLandlord;
+use App\Modules\Portfolio\Access\LandlordAccess;
+use App\Modules\Portfolio\Access\ManagerAudit;
+use App\Modules\Portfolio\Enums\LandlordPermission;
 use App\Modules\Tenancy\Enums\LeaseStatus;
 use App\Modules\Tenancy\Http\Requests\TenantRequest;
 use App\Modules\Tenancy\Models\Lease;
 use App\Modules\Tenancy\Models\Tenant;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -17,14 +23,20 @@ use Throwable;
 
 class TenantController extends Controller
 {
-    public function __construct(private readonly CurrentLandlord $current) {}
+    public function __construct(
+        private readonly CurrentLandlord $current,
+        private readonly LandlordAccess $access,
+        private readonly ManagerAudit $audit,
+    ) {}
 
-    public function index(): Response
+    public function index(Request $request): Response
     {
         Gate::authorize('viewAny', Tenant::class);
 
+        $scope = $this->scope($request);
+
         $tenants = Tenant::query()
-            ->where('landlord_id', $this->current->get()->id)
+            ->visibleTo($scope)
             ->orderBy('name')
             ->get()
             ->map(fn (Tenant $tenant) => [
@@ -34,7 +46,10 @@ class TenantController extends Controller
                 'has_account' => ! $tenant->isOffline(),
             ]);
 
-        return Inertia::render('tenants/index', ['tenants' => $tenants]);
+        return Inertia::render('tenants/index', [
+            'tenants' => $tenants,
+            'can' => ['create' => $scope->grants(LandlordPermission::TenantsCreate)],
+        ]);
     }
 
     public function create(): Response
@@ -48,22 +63,32 @@ class TenantController extends Controller
     {
         Gate::authorize('create', Tenant::class);
 
+        $user = $this->user($request);
         $tenant = new Tenant($request->validated());
-        $tenant->landlord_id = $this->current->get()->id;
+        $tenant->forceFill([
+            'landlord_id' => $this->current->get()->id,
+            'created_by_user_id' => $user->id,
+        ]);
         $tenant->save();
+
+        $this->audit->record($user, 'tenant.created', $tenant, after: $this->auditable($tenant));
 
         Inertia::flash('toast', ['type' => 'success', 'message' => 'Tenant added.']);
 
         return to_route('tenants.show', $tenant);
     }
 
-    public function show(Tenant $tenant): Response
+    public function show(Request $request, Tenant $tenant): Response
     {
         Gate::authorize('view', $tenant);
 
+        $scope = $this->scope($request);
+
         return Inertia::render('tenants/show', [
             'tenant' => $this->detail($tenant),
-            'leases' => $tenant->leases()
+            'leases' => Lease::query()
+                ->visibleTo($scope)
+                ->where('leases.tenant_id', $tenant->id)
                 ->with('unit.property')
                 ->orderByDesc('starts_on')
                 ->get()
@@ -78,7 +103,12 @@ class TenantController extends Controller
                     'status' => $lease->status->value,
                     'status_label' => $lease->status->label(),
                     'can_end' => $lease->status !== LeaseStatus::Ended,
+                    'can_manage' => Gate::allows('update', $lease),
                 ]),
+            'can' => [
+                'update' => Gate::allows('update', $tenant),
+                'create_lease' => Gate::allows('create', Lease::class),
+            ],
         ]);
     }
 
@@ -86,14 +116,20 @@ class TenantController extends Controller
     {
         Gate::authorize('update', $tenant);
 
-        return Inertia::render('tenants/edit', ['tenant' => $this->detail($tenant)]);
+        return Inertia::render('tenants/edit', [
+            'tenant' => $this->detail($tenant),
+            'can' => ['delete' => Gate::allows('delete', $tenant)],
+        ]);
     }
 
     public function update(TenantRequest $request, Tenant $tenant): RedirectResponse
     {
         Gate::authorize('update', $tenant);
 
+        $before = $this->auditable($tenant);
         $tenant->update($request->validated());
+
+        $this->audit->record($this->user($request), 'tenant.updated', $tenant, $before, $this->auditable($tenant));
 
         Inertia::flash('toast', ['type' => 'success', 'message' => 'Tenant updated.']);
 
@@ -123,6 +159,19 @@ class TenantController extends Controller
         return to_route('tenants.index');
     }
 
+    private function user(Request $request): User
+    {
+        /** @var User $user */
+        $user = $request->user();
+
+        return $user;
+    }
+
+    private function scope(Request $request): AccessScope
+    {
+        return $this->access->forUserOrFail($this->user($request));
+    }
+
     /**
      * @return array{id: int, name: string, phone: string, email: string|null, has_account: bool}
      */
@@ -135,5 +184,13 @@ class TenantController extends Controller
             'email' => $tenant->email,
             'has_account' => ! $tenant->isOffline(),
         ];
+    }
+
+    /**
+     * @return array{name: string, phone: string, email: string|null}
+     */
+    private function auditable(Tenant $tenant): array
+    {
+        return ['name' => $tenant->name, 'phone' => $tenant->phone, 'email' => $tenant->email];
     }
 }
