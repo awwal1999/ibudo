@@ -14,6 +14,11 @@ final class CurrentLandlord
         $this->landlord = $landlord;
     }
 
+    public function clear(): void
+    {
+        $this->landlord = null;
+    }
+
     public function get(): Landlord
     {
         return $this->landlord ?? throw new LogicException('No current landlord has been resolved.');

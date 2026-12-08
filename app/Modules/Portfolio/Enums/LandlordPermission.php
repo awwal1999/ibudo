@@ -12,4 +12,38 @@ enum LandlordPermission: string
     case PaymentsView = 'payments.view';
     case PaymentsRecordOffline = 'payments.record_offline';
     case ReportsView = 'reports.view';
+    case PropertiesManage = 'properties.manage';
+
+    public function label(): string
+    {
+        return match ($this) {
+            self::TenantsView => 'View tenants',
+            self::TenantsCreate => 'Add tenants',
+            self::TenantsEdit => 'Edit tenants and invite them to Ibudo',
+            self::LeasesManage => 'Create and end leases',
+            self::ChargesManage => 'Manage charges',
+            self::PaymentsView => 'View payments',
+            self::PaymentsRecordOffline => 'Record offline payments',
+            self::ReportsView => 'View reports',
+            self::PropertiesManage => 'Edit properties and units',
+        };
+    }
+
+    /**
+     * Permissions an owner can grant to a manager today. The rest arrive with later phases.
+     *
+     * @return list<self>
+     */
+    public static function assignable(): array
+    {
+        return [self::PropertiesManage, self::TenantsView, self::TenantsCreate, self::TenantsEdit, self::LeasesManage];
+    }
+
+    /**
+     * @return list<array{value: string, label: string}>
+     */
+    public static function options(): array
+    {
+        return array_map(fn (self $permission) => ['value' => $permission->value, 'label' => $permission->label()], self::assignable());
+    }
 }
