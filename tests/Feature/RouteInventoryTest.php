@@ -108,6 +108,8 @@ class RouteInventoryTest extends TestCase
             'invoices.mark-void' => $landlordStack,
             'payments.store' => [...$landlordStack, 'throttle:30,1'],
             'payments.reverse' => $landlordStack,
+            'payments.index' => $landlordStack,
+            'payments.csv' => $landlordStack,
             'payments.proof' => $landlordStack,
             'leases.show' => $landlordStack,
         ];

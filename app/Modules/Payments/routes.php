@@ -2,6 +2,7 @@
 
 use App\Modules\Payments\Http\Controllers\LeaseAccountController;
 use App\Modules\Payments\Http\Controllers\PaymentController;
+use App\Modules\Payments\Http\Controllers\PaymentListController;
 use Illuminate\Support\Facades\Route;
 
 // Landlord-context routes. The provider wraps this file in the landlord middleware stack.
@@ -18,3 +19,6 @@ Route::post('payments/{payment}/reverse', [PaymentController::class, 'reverse'])
 Route::get('payments/{payment}/proof', [PaymentController::class, 'proof'])
     ->whereNumber('payment')
     ->name('payments.proof');
+Route::get('payments', [PaymentListController::class, 'index'])->name('payments.index');
+// "export" is a JS reserved word, so the route name avoids it for Wayfinder.
+Route::get('payments/export', [PaymentListController::class, 'csv'])->name('payments.csv');

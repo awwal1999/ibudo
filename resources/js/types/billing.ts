@@ -71,3 +71,19 @@ export type LeaseDetail = {
     status: 'upcoming' | 'active' | 'ended';
     status_label: string;
 };
+
+export type PaymentListRow = PaymentRow & {
+    tenant_name: string;
+    property_name: string;
+    unit_label: string;
+    lease_id: number;
+};
+
+export type Paginated<T> = {
+    data: T[];
+    current_page: number;
+    last_page: number;
+    total: number;
+    prev_page_url: string | null;
+    next_page_url: string | null;
+};
