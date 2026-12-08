@@ -21,6 +21,7 @@ type Props = {
     description: string;
     confirmLabel: string;
     variant?: 'default' | 'destructive' | 'outline';
+    confirmVariant?: 'default' | 'destructive' | 'outline';
     triggerSize?: 'default' | 'sm';
     testId?: string;
 };
@@ -32,6 +33,7 @@ export default function ConfirmAction({
     description,
     confirmLabel,
     variant = 'destructive',
+    confirmVariant = 'destructive',
     triggerSize = 'default',
     testId,
 }: Props) {
@@ -66,7 +68,7 @@ export default function ConfirmAction({
                             </DialogClose>
                             <Button
                                 type="submit"
-                                variant={variant}
+                                variant={confirmVariant}
                                 disabled={processing}
                                 data-test={
                                     testId ? `${testId}-confirm` : undefined

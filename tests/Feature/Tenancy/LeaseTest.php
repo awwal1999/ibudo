@@ -177,6 +177,12 @@ class LeaseTest extends TestCase
         $this->assertNotNull($lease->fresh()->ended_at);
     }
 
+    /**
+     * Characterizes current behavior: the overlap check ignores ended leases.
+     * Whether an early-ended lease's original period should still block new leases
+     * is a pending business decision (see docs/superpowers/plans/phase-2a-deferred.md);
+     * Phase 3 may change this rule and this test with it.
+     */
     public function test_unit_can_be_leased_again_after_lease_ended_early(): void
     {
         [$landlord, $unit, $tenant] = $this->setUpLandlord();
