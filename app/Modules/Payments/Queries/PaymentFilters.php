@@ -83,6 +83,7 @@ final readonly class PaymentFilters
 
         $parsed = DateTimeImmutable::createFromFormat('!Y-m-d', $value);
 
-        return $parsed !== false && $parsed->format('Y-m-d') === $value ? $value : null;
+        // Postgres rejects years outside its date range, so keep to a sane window.
+        return $parsed !== false && $parsed->format('Y-m-d') === $value && (int) $parsed->format('Y') >= 1900 ? $value : null;
     }
 }

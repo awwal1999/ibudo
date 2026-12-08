@@ -121,9 +121,54 @@ class PaymentListTest extends TestCase
         $this->assertStringContainsString(',30.00,30.00,NGN,', $lines[3]);
         $this->assertStringContainsString(',20.00,0.00,NGN,', $lines[2]);
         $this->assertStringContainsString("'=HYPERLINK", $lines[3]);
+        $this->assertStringContainsString('2027-01-15 10:00:00', $lines[2]);
 
         $reversed = $this->actingAs($this->landlord->owner)->get(route('payments.csv', ['status' => 'reversed']))->streamedContent();
         $this->assertCount(2, array_filter(explode("\n", $reversed)));
         $this->assertStringContainsString('Duplicate', $reversed);
+    }
+
+    public function test_out_of_range_filter_dates_are_ignored(): void
+    {
+        $owner = $this->landlord->owner;
+
+        $this->actingAs($owner)->get(route('payments.index', ['from' => '0000-01-01', 'to' => '0000-01-01']))
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('filters.from', null)
+                ->where('filters.to', null)
+                ->where('payments.total', 3));
+        $this->actingAs($owner)->get(route('payments.csv', ['from' => '0000-01-01']))->assertOk();
+    }
+
+    public function test_date_filters_are_inclusive_of_boundaries(): void
+    {
+        $lease = Lease::factory()->for(Unit::factory()->for($this->propertyA))->create();
+        $record = app(RecordOfflinePayment::class);
+        $record->handle($lease, Money::of(111, 'NGN'), CarbonImmutable::parse('2027-02-01'), null, null, $this->landlord->owner);
+        $record->handle($lease, Money::of(222, 'NGN'), CarbonImmutable::parse('2027-02-03'), null, null, $this->landlord->owner);
+        $record->handle($lease, Money::of(333, 'NGN'), CarbonImmutable::parse('2027-02-02'), null, null, $this->landlord->owner);
+
+        $this->actingAs($this->landlord->owner)->get(route('payments.index', ['from' => '2027-02-01', 'to' => '2027-02-03']))
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('payments.total', 3)
+                ->where('payments.data.0.paid_on', '2027-02-03')
+                ->where('payments.data.2.paid_on', '2027-02-01'));
+    }
+
+    public function test_list_paginates_at_25_and_keeps_filters(): void
+    {
+        $lease = Lease::factory()->for(Unit::factory()->for($this->propertyA))->create();
+        $record = app(RecordOfflinePayment::class);
+
+        for ($i = 1; $i <= 26; $i++) {
+            $record->handle($lease, Money::of($i, 'NGN'), CarbonImmutable::parse('2027-03-01'), null, null, $this->landlord->owner);
+        }
+
+        $this->actingAs($this->landlord->owner)->get(route('payments.index', ['from' => '2027-03-01']))
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('payments.total', 26)
+                ->has('payments.data', 25)
+                ->where('payments.next_page_url', fn ($url) => str_contains((string) $url, 'from=2027-03-01') && str_contains((string) $url, 'page=2')));
     }
 }

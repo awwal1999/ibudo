@@ -93,7 +93,7 @@ class PaymentListController extends Controller
                         $payment->method->label(),
                         CsvCell::text($payment->note ?? ''),
                         CsvCell::text($payment->recordedBy->name ?? ''),
-                        $payment->reversed_at?->toDateTimeString() ?? '',
+                        $payment->reversed_at?->setTimezone((string) config('ibudo.timezone'))->toDateTimeString() ?? '',
                         CsvCell::text($payment->reversal_reason ?? ''),
                     ], ',', '"', '');
                 }
