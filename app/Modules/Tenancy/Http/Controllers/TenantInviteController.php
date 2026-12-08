@@ -13,6 +13,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
 use Inertia\Inertia;
+use InvalidArgumentException;
 
 /**
  * Tenant invites are audited for owners and managers alike (AuditLogger, not ManagerAudit).
@@ -33,15 +34,21 @@ class TenantInviteController extends Controller
 
         /** @var User $user */
         $user = $request->user();
-        $invite = $this->invites->create(
-            $user,
-            $tenant->landlord_id,
-            Role::Tenant,
-            $tenant->phone,
-            $tenant->email,
-            Invite::TARGET_TENANT,
-            $tenant->id,
-        );
+
+        try {
+            $invite = $this->invites->create(
+                $user,
+                $tenant->landlord_id,
+                Role::Tenant,
+                $tenant->phone,
+                $tenant->email,
+                Invite::TARGET_TENANT,
+                $tenant->id,
+            );
+        } catch (InvalidArgumentException) {
+            // Records saved before phone normalisation may hold a number that is not E.164.
+            return back()->withErrors(['phone' => "This tenant's phone number is not valid. Edit the tenant to correct it, then send the invite."]);
+        }
 
         $this->audit->record('tenant.invited', $tenant, after: [
             'invite_id' => $invite->id,
@@ -63,6 +70,12 @@ class TenantInviteController extends Controller
             ->whereNull('accepted_at')
             ->whereNull('revoked_at')
             ->get();
+
+        if ($open->isEmpty()) {
+            Inertia::flash('toast', ['type' => 'info', 'message' => 'No open invite.']);
+
+            return to_route('tenants.show', $tenant);
+        }
 
         foreach ($open as $invite) {
             $this->invites->revoke($invite);

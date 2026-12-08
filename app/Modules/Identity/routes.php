@@ -38,6 +38,9 @@ Route::get('invites/{token}', [InviteController::class, 'show'])
 Route::post('invites/{token}/accept', [InviteController::class, 'accept'])
     ->middleware(['auth', 'phone.verified', 'throttle:10,1'])
     ->name('invites.accept');
+Route::post('invites/{token}/logout', [InviteController::class, 'logout'])
+    ->middleware(['auth', 'throttle:10,1'])
+    ->name('invites.logout');
 
 Route::middleware('guest')->group(function () {
     Route::get('invites/{token}/register', [InviteRegistrationController::class, 'create'])

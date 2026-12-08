@@ -4,6 +4,7 @@ namespace App\Modules\Tenancy\Http\Controllers;
 
 use App\Http\Controllers\Controller;
 use App\Models\User;
+use App\Modules\Admin\Audit\AuditLogger;
 use App\Modules\Identity\Enums\InviteStatus;
 use App\Modules\Identity\Invites\InviteService;
 use App\Modules\Identity\Models\Invite;
@@ -19,6 +20,7 @@ use App\Modules\Tenancy\Models\Tenant;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -31,6 +33,7 @@ class TenantController extends Controller
         private readonly LandlordAccess $access,
         private readonly ManagerAudit $audit,
         private readonly InviteService $invites,
+        private readonly AuditLogger $auditLogger,
     ) {}
 
     public function index(Request $request): Response
@@ -152,21 +155,41 @@ class TenantController extends Controller
     {
         Gate::authorize('update', $tenant);
 
-        $before = $this->auditable($tenant);
-        $tenant->update($request->validated());
+        $user = $this->user($request);
+        $landlordId = $this->current->get()->id;
 
-        if ($tenant->wasChanged('phone')) {
-            // An invite sent to the old number must not let its recipient link to this tenant.
-            Invite::query()
-                ->where('target_type', Invite::TARGET_TENANT)
-                ->where('target_id', $tenant->id)
-                ->whereNull('accepted_at')
-                ->whereNull('revoked_at')
-                ->get()
-                ->each(fn (Invite $invite) => $this->invites->revoke($invite));
-        }
+        [$tenant, $before] = DB::transaction(function () use ($request, $tenant, $landlordId): array {
+            // Lock the row so a concurrent invite cannot slip in between the phone change and the revocation.
+            $locked = Tenant::query()->whereKey($tenant->id)->lockForUpdate()->firstOrFail();
+            $before = $this->auditable($locked);
+            $locked->update($request->validated());
 
-        $this->audit->record($this->user($request), 'tenant.updated', $tenant, $before, $this->auditable($tenant));
+            if ($locked->wasChanged('phone')) {
+                // An invite sent to the old number must not let its recipient link to this tenant.
+                $open = Invite::query()
+                    ->where('target_type', Invite::TARGET_TENANT)
+                    ->where('target_id', $locked->id)
+                    ->whereNull('accepted_at')
+                    ->whereNull('revoked_at')
+                    ->get();
+
+                foreach ($open as $invite) {
+                    $this->invites->revoke($invite);
+                }
+
+                if ($open->isNotEmpty()) {
+                    // Audited for owners and managers alike, like the explicit cancel.
+                    $this->auditLogger->record('tenant.invite_revoked', $locked, after: [
+                        'reason' => 'phone_changed',
+                        'invite_ids' => $open->modelKeys(),
+                    ], landlordId: $landlordId);
+                }
+            }
+
+            return [$locked, $before];
+        });
+
+        $this->audit->record($user, 'tenant.updated', $tenant, $before, $this->auditable($tenant));
 
         Inertia::flash('toast', ['type' => 'success', 'message' => 'Tenant updated.']);
 

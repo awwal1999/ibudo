@@ -197,4 +197,28 @@ class InviteAcceptanceTest extends TestCase
             ->assertSessionHasErrors(['invite' => 'This invite has expired. Ask for a new one.']);
         $this->actingAs($user)->post(route('invites.accept', 'nope'))->assertRedirect(route('invites.show', 'nope'));
     }
+
+    public function test_accept_errors_return_to_the_invite_page(): void
+    {
+        $token = $this->issue();
+        $other = User::factory()->create(['phone' => '+2348069999999']);
+
+        $this->actingAs($other)->from(route('dashboard'))->post(route('invites.accept', $token))
+            ->assertRedirect(route('invites.show', $token))
+            ->assertSessionHasErrors('invite');
+    }
+
+    public function test_mismatched_user_logs_out_from_the_invite_and_returns_to_it_after_signing_in(): void
+    {
+        $token = $this->issue();
+        $other = User::factory()->create(['phone' => '+2348069999999']);
+        User::factory()->create(['phone' => self::PHONE]);
+
+        $this->actingAs($other)->post(route('invites.logout', $token))->assertRedirect(route('login'));
+        $this->assertGuest();
+        $this->assertSame(route('invites.show', $token), session('url.intended'));
+
+        $this->post(route('login.store'), ['phone' => '0806 123 4567', 'password' => 'password'])
+            ->assertRedirect(route('invites.show', $token));
+    }
 }

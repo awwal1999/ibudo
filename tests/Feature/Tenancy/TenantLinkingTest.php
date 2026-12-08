@@ -232,4 +232,107 @@ class TenantLinkingTest extends TestCase
 
         app(AcceptInvite::class)->handle(Invite::query()->firstOrFail(), $token, $user);
     }
+
+    public function test_manager_phone_change_revokes_open_invites_and_is_audited(): void
+    {
+        [$landlord, $tenant] = $this->offlineTenantWithLease();
+        $editor = $this->createManager($landlord, ManagerScope::All, [LandlordPermission::TenantsView, LandlordPermission::TenantsEdit])->manager;
+        $this->inviteFor($tenant, $editor);
+        $invite = Invite::query()->firstOrFail();
+
+        $this->actingAs($editor)->put(route('tenants.update', $tenant), ['name' => $tenant->name, 'phone' => '0805 999 0000'])
+            ->assertRedirect(route('tenants.show', $tenant));
+
+        $this->assertNotNull($invite->fresh()?->revoked_at);
+        $log = AuditLog::query()->where('action', 'tenant.invite_revoked')->firstOrFail();
+        $this->assertSame($editor->id, $log->actor_user_id);
+        $this->assertSame($landlord->id, $log->landlord_id);
+        $this->assertSame($tenant->id, $log->subject_id);
+        $this->assertEquals(['reason' => 'phone_changed', 'invite_ids' => [$invite->id]], $log->after);
+    }
+
+    public function test_owner_phone_change_audits_revocation_only_when_an_invite_was_open(): void
+    {
+        [$landlord, $tenant] = $this->offlineTenantWithLease();
+        $owner = $landlord->owner;
+
+        $this->actingAs($owner)->put(route('tenants.update', $tenant), ['name' => $tenant->name, 'phone' => '0805 999 0000']);
+        $this->assertSame(0, AuditLog::query()->where('action', 'tenant.invite_revoked')->count());
+
+        $this->actingAs($owner)->post(route('tenants.invite.store', $tenant));
+        $this->actingAs($owner)->put(route('tenants.update', $tenant), ['name' => $tenant->name, 'phone' => '0805 999 1111']);
+
+        $log = AuditLog::query()->where('action', 'tenant.invite_revoked')->firstOrFail();
+        $this->assertSame($owner->id, $log->actor_user_id);
+        $this->assertSame($landlord->id, $log->landlord_id);
+        $this->assertSame('phone_changed', $log->after['reason'] ?? null);
+        $this->assertSame(1, AuditLog::query()->where('action', 'tenant.invite_revoked')->count());
+    }
+
+    public function test_cancelling_when_no_invite_is_open_records_nothing(): void
+    {
+        [$landlord, $tenant] = $this->offlineTenantWithLease();
+
+        $this->actingAs($landlord->owner)->delete(route('tenants.invite.destroy', $tenant))
+            ->assertRedirect(route('tenants.show', $tenant))
+            ->assertInertiaFlash('toast', ['type' => 'info', 'message' => 'No open invite.']);
+
+        $this->assertSame(0, AuditLog::query()->where('action', 'tenant.invite_revoked')->count());
+    }
+
+    public function test_cancelling_an_open_invite_audits_actor_and_landlord(): void
+    {
+        [$landlord, $tenant] = $this->offlineTenantWithLease();
+        $this->actingAs($landlord->owner)->post(route('tenants.invite.store', $tenant));
+        $invite = Invite::query()->firstOrFail();
+
+        $this->actingAs($landlord->owner)->delete(route('tenants.invite.destroy', $tenant))
+            ->assertInertiaFlash('toast', ['type' => 'success', 'message' => 'Invite cancelled.']);
+
+        $log = AuditLog::query()->where('action', 'tenant.invite_revoked')->firstOrFail();
+        $this->assertSame($landlord->owner_user_id, $log->actor_user_id);
+        $this->assertSame($landlord->id, $log->landlord_id);
+        $this->assertSame([$invite->id], $log->after['invite_ids'] ?? null);
+    }
+
+    public function test_inviting_a_tenant_with_a_legacy_non_e164_phone_is_a_form_error(): void
+    {
+        [$landlord, $tenant] = $this->offlineTenantWithLease();
+        $tenant->forceFill(['phone' => '08051234567'])->save();
+
+        $this->actingAs($landlord->owner)->from(route('tenants.show', $tenant))->post(route('tenants.invite.store', $tenant))
+            ->assertRedirect(route('tenants.show', $tenant))
+            ->assertSessionHasErrors('phone');
+
+        $this->assertDatabaseCount('invites', 0);
+    }
+
+    public function test_link_is_refused_when_the_user_is_already_linked_to_another_tenant_of_the_landlord(): void
+    {
+        [$landlord, $tenant] = $this->offlineTenantWithLease();
+        $user = User::factory()->create(['phone' => self::PHONE]);
+        Tenant::factory()->for($landlord)->create(['user_id' => $user->id]);
+        $token = $this->inviteFor($tenant, $landlord->owner);
+
+        $this->actingAs($user)->post(route('invites.accept', $token))
+            ->assertRedirect(route('invites.show', $token))
+            ->assertSessionHasErrors(['invite' => 'Your account is already linked to another tenant record for this landlord.']);
+
+        $this->assertNull($tenant->fresh()?->user_id);
+        $this->assertFalse(User::query()->findOrFail($user->id)->hasRole(Role::Tenant->value));
+    }
+
+    public function test_my_homes_excludes_another_users_tenancy_at_a_different_landlord(): void
+    {
+        [, $tenant] = $this->offlineTenantWithLease(null, 'Palm Court');
+        [, $other] = $this->offlineTenantWithLease($this->createLandlord(), 'Lekki Gardens');
+        $user = User::factory()->create();
+        $user->assignRole(Role::Tenant->value);
+        $user->switchRole(Role::Tenant);
+        $tenant->forceFill(['user_id' => $user->id])->save();
+        $other->forceFill(['user_id' => User::factory()->create()->id])->save();
+
+        $this->actingAs($user)->get(route('tenant.homes'))
+            ->assertInertia(fn (AssertableInertia $page) => $page->has('homes', 1)->where('homes.0.property_name', 'Palm Court'));
+    }
 }

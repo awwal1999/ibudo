@@ -12,6 +12,7 @@ use App\Modules\Identity\Invites\InviteUnavailableException;
 use App\Modules\Identity\Models\Invite;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -65,7 +66,7 @@ class InviteController extends Controller
         try {
             $accepted = $accept->handle($invite, $token, $user);
         } catch (InviteUnavailableException|InvitePhoneMismatchException $e) {
-            return back()->withErrors(['invite' => $e->getMessage()]);
+            return to_route('invites.show', ['token' => $token])->withErrors(['invite' => $e->getMessage()]);
         }
 
         $user->switchRole($accepted->role);
@@ -74,6 +75,21 @@ class InviteController extends Controller
         Inertia::flash('toast', ['type' => 'success', 'message' => 'Invite accepted.']);
 
         return to_route('dashboard');
+    }
+
+    /**
+     * Sign out a user whose phone does not match the invite, then send them to log in and back to the invite.
+     */
+    public function logout(Request $request, string $token): RedirectResponse
+    {
+        Auth::guard('web')->logout();
+        $request->session()->invalidate();
+        $request->session()->regenerateToken();
+
+        // Set on the fresh session: the old one (and anything intended in it) was just invalidated.
+        redirect()->setIntendedUrl(route('invites.show', ['token' => $token]));
+
+        return to_route('login');
     }
 
     private function render(string $token, string $state, ?string $message, ?Invite $invite, ?string $viewer): Response

@@ -392,4 +392,88 @@ class ManagerManagementTest extends TestCase
         $this->assertNull($invite->fresh()?->revoked_at);
         $this->assertDatabaseCount('audit_logs', 0);
     }
+
+    public function test_selected_invite_whose_properties_are_all_gone_is_refused(): void
+    {
+        $landlord = $this->createLandlord();
+        $foreign = Property::factory()->create();
+        $user = User::factory()->create(['phone' => self::PHONE]);
+        $invite = Invite::factory()->create([
+            'landlord_id' => $landlord->id,
+            'inviter_user_id' => $landlord->owner_user_id,
+            'phone' => self::PHONE,
+            'token_hash' => Invite::hashToken('gone-properties-token'),
+            'payload' => ['scope' => 'selected', 'property_ids' => [$foreign->id, 999999], 'permissions' => ['tenants.view']],
+        ]);
+
+        try {
+            app(AcceptInvite::class)->handle($invite, 'gone-properties-token', $user);
+            $this->fail('Expected InviteUnavailableException.');
+        } catch (InviteUnavailableException $e) {
+            $this->assertSame('The properties in this invite no longer exist.', $e->getMessage());
+        }
+
+        $this->assertSame(0, ManagerAssignment::query()->count());
+        $this->assertNull($invite->fresh()?->accepted_at);
+        $this->assertFalse(User::query()->findOrFail($user->id)->hasRole(Role::Manager->value));
+    }
+
+    public function test_invite_resend_and_revoke_audits_record_the_previous_expiry(): void
+    {
+        $landlord = $this->createLandlord();
+        $owner = $landlord->owner;
+        $this->actingAs($owner)->post(route('managers.store'), $this->invitePayload());
+        $invite = Invite::query()->firstOrFail();
+        $firstExpiry = $invite->expires_at->toIso8601String();
+
+        $this->travel(2)->days();
+        $this->actingAs($owner)->post(route('manager-invites.resend', $invite));
+        $secondExpiry = $invite->fresh()?->expires_at->toIso8601String();
+        $this->actingAs($owner)->delete(route('manager-invites.destroy', $invite));
+
+        $resent = AuditLog::query()->where('action', 'manager.invite_resent')->firstOrFail();
+        $this->assertSame(['expires_at' => $firstExpiry], $resent->before);
+        $revoked = AuditLog::query()->where('action', 'manager.invite_revoked')->firstOrFail();
+        $this->assertSame(['expires_at' => $secondExpiry], $revoked->before);
+        $this->assertNotSame($firstExpiry, $secondExpiry);
+    }
+
+    public function test_accepting_while_already_managing_records_the_previous_access(): void
+    {
+        $landlord = $this->createLandlord();
+        $a = Property::factory()->for($landlord)->create();
+        $assignment = $this->createManager($landlord, ManagerScope::Selected, [LandlordPermission::TenantsView], [$a]);
+        $user = $assignment->manager;
+        $invite = Invite::factory()->create([
+            'landlord_id' => $landlord->id,
+            'inviter_user_id' => $landlord->owner_user_id,
+            'phone' => $user->phone,
+            'token_hash' => Invite::hashToken('upgrade-token'),
+            'payload' => ['scope' => 'all', 'property_ids' => [], 'permissions' => ['tenants.view', 'leases.manage']],
+        ]);
+
+        app(AcceptInvite::class)->handle($invite, 'upgrade-token', $user);
+
+        $log = AuditLog::query()->where('action', 'manager.assigned')->firstOrFail();
+        $this->assertEquals(['scope' => 'selected', 'property_ids' => [$a->id], 'permissions' => ['tenants.view']], $log->before);
+        $this->assertSame('all', $log->after['scope'] ?? null);
+        $this->assertSame($assignment->id, $log->subject_id);
+    }
+
+    public function test_fresh_acceptance_has_no_before_state(): void
+    {
+        $landlord = $this->createLandlord();
+        $user = User::factory()->create(['phone' => self::PHONE]);
+        $invite = Invite::factory()->create([
+            'landlord_id' => $landlord->id,
+            'inviter_user_id' => $landlord->owner_user_id,
+            'phone' => self::PHONE,
+            'token_hash' => Invite::hashToken('fresh-token'),
+            'payload' => ['scope' => 'all', 'property_ids' => [], 'permissions' => []],
+        ]);
+
+        app(AcceptInvite::class)->handle($invite, 'fresh-token', $user);
+
+        $this->assertEmpty(AuditLog::query()->where('action', 'manager.assigned')->firstOrFail()->before);
+    }
 }

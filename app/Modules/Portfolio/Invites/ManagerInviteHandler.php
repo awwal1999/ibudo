@@ -46,6 +46,11 @@ final class ManagerInviteHandler implements InviteHandler
                 ->values()
                 ->all()
             : [];
+        if ($scope === ManagerScope::Selected && $propertyIds === []) {
+            // Every property named in the invite was deleted (or never belonged to this landlord).
+            throw new InviteUnavailableException('The properties in this invite no longer exist.');
+        }
+
         $requestedPermissions = $invite->payload['permissions'] ?? [];
         $permissions = is_array($requestedPermissions)
             ? array_map(fn (LandlordPermission $permission) => $permission->value, LandlordPermission::filterAssignable($requestedPermissions))
@@ -57,6 +62,15 @@ final class ManagerInviteHandler implements InviteHandler
             ->where('landlord_id', $landlord->id)
             ->lockForUpdate()
             ->first() ?? new ManagerAssignment;
+        $before = $assignment->exists ? [
+            'scope' => $assignment->scope->value,
+            'property_ids' => array_values($assignment->properties()
+                ->orderBy('properties.id')
+                ->pluck('properties.id')
+                ->map(fn ($id) => (int) $id)
+                ->all()),
+            'permissions' => array_map(fn (LandlordPermission $permission) => $permission->value, $assignment->permissionList()),
+        ] : [];
 
         try {
             $assignment->forceFill([
@@ -73,7 +87,7 @@ final class ManagerInviteHandler implements InviteHandler
 
         session()->put(LandlordContext::SESSION_KEY, $landlord->id);
 
-        $this->audit->record('manager.assigned', $assignment, after: [
+        $this->audit->record('manager.assigned', $assignment, $before, [
             'scope' => $scope->value,
             'property_ids' => $propertyIds,
             'permissions' => $permissions,

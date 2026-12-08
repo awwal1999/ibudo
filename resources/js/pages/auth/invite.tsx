@@ -3,8 +3,8 @@ import InputError from '@/components/input-error';
 import TextLink from '@/components/text-link';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
-import { dashboard, home, login, logout } from '@/routes';
-import { accept, register } from '@/routes/invites';
+import { dashboard, home, login } from '@/routes';
+import { accept, logout, register } from '@/routes/invites';
 import { notice } from '@/routes/phone/verification';
 
 type Viewer =
@@ -110,7 +110,7 @@ export default function Invite({
                                     number. Log out and sign in with the number
                                     that received the SMS.
                                 </p>
-                                <TextLink href={logout()} method="post">
+                                <TextLink href={logout(token)} method="post">
                                     Log out
                                 </TextLink>
                             </>

@@ -26,6 +26,7 @@ class ManagerInviteController extends Controller
     {
         Gate::authorize('create', ManagerAssignment::class);
         $this->ensureOpenManagerInvite($invite);
+        $before = ['expires_at' => $invite->expires_at->toIso8601String()];
 
         try {
             $this->invites->resend($invite);
@@ -36,7 +37,7 @@ class ManagerInviteController extends Controller
             return to_route('managers.index');
         }
 
-        $this->audit->record('manager.invite_resent', $invite, landlordId: $invite->landlord_id);
+        $this->audit->record('manager.invite_resent', $invite, $before, ['expires_at' => $invite->expires_at->toIso8601String()], $invite->landlord_id);
 
         Inertia::flash('toast', ['type' => 'success', 'message' => 'Invite sent again.']);
 
@@ -47,9 +48,10 @@ class ManagerInviteController extends Controller
     {
         Gate::authorize('create', ManagerAssignment::class);
         $this->ensureOpenManagerInvite($invite);
+        $before = ['expires_at' => $invite->expires_at->toIso8601String()];
 
         $this->invites->revoke($invite);
-        $this->audit->record('manager.invite_revoked', $invite, landlordId: $invite->landlord_id);
+        $this->audit->record('manager.invite_revoked', $invite, $before, ['revoked_at' => $invite->revoked_at?->toIso8601String()], $invite->landlord_id);
 
         Inertia::flash('toast', ['type' => 'success', 'message' => 'Invite cancelled.']);
 
