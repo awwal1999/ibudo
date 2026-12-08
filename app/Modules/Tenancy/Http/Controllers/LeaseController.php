@@ -29,7 +29,7 @@ class LeaseController extends Controller
     {
         Gate::authorize('create', Lease::class);
 
-        $landlordId = $this->current->id();
+        $landlordId = $this->current->get()->id;
 
         $units = Unit::query()
             ->where('landlord_id', $landlordId)

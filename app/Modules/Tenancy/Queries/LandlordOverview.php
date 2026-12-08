@@ -24,8 +24,9 @@ final class LandlordOverview
 
         $units = Unit::query()->where('landlord_id', $id)->count();
         $activeLeases = Lease::query()->where('landlord_id', $id)->where('status', LeaseStatus::Active->value);
-        // The leases_one_active_per_unit index guarantees one active lease per unit.
-        $occupied = (clone $activeLeases)->count();
+        // The leases_one_active_per_unit index guarantees one active lease per unit,
+        // so the active lease count is also the occupied unit count.
+        $activeCount = (clone $activeLeases)->count();
 
         $endingSoon = array_values((clone $activeLeases)
             ->whereBetween('ends_on', [$today->toDateString(), $today->addDays(self::ENDING_SOON_DAYS)->toDateString()])
@@ -46,11 +47,11 @@ final class LandlordOverview
         return [
             'properties' => Property::query()->where('landlord_id', $id)->count(),
             'units' => $units,
-            'occupied_units' => $occupied,
-            'vacant_units' => $units - $occupied,
+            'occupied_units' => $activeCount,
+            'vacant_units' => $units - $activeCount,
             'tenants' => Tenant::query()->where('landlord_id', $id)->count(),
             'offline_tenants' => Tenant::query()->where('landlord_id', $id)->whereNull('user_id')->count(),
-            'active_leases' => (clone $activeLeases)->count(),
+            'active_leases' => $activeCount,
             'ending_soon' => $endingSoon,
         ];
     }

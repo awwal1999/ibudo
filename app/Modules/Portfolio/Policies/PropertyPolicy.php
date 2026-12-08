@@ -14,6 +14,11 @@ class PropertyPolicy
         private readonly CurrentLandlord $current,
     ) {}
 
+    public function viewAny(User $user): bool
+    {
+        return $this->create($user);
+    }
+
     public function create(User $user): bool
     {
         $landlordId = $this->current->id();

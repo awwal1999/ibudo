@@ -4,9 +4,11 @@ namespace Tests\Feature\Portfolio;
 
 use App\Models\User;
 use App\Modules\Identity\Enums\Role;
+use App\Modules\Portfolio\Access\CurrentLandlord;
 use App\Modules\Portfolio\Models\Property;
 use App\Modules\Portfolio\Models\Unit;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Gate;
 use Inertia\Testing\AssertableInertia;
 use Tests\Concerns\CreatesLandlords;
 use Tests\TestCase;
@@ -94,6 +96,16 @@ class PropertyTest extends TestCase
             'name' => 'x', 'address' => 'y', 'type' => 'house',
         ])->assertForbidden();
         $this->actingAs($owner)->delete(route('properties.destroy', $foreign))->assertForbidden();
+    }
+
+    public function test_view_any_requires_owner_of_current_landlord(): void
+    {
+        $landlord = $this->createLandlord();
+        $other = $this->createLandlord();
+        app(CurrentLandlord::class)->set($landlord);
+
+        $this->assertTrue(Gate::forUser($landlord->owner)->allows('viewAny', Property::class));
+        $this->assertFalse(Gate::forUser($other->owner)->allows('viewAny', Property::class));
     }
 
     public function test_tenant_role_cannot_access_properties(): void

@@ -21,8 +21,10 @@ class PropertyController extends Controller
 
     public function index(): Response
     {
+        Gate::authorize('viewAny', Property::class);
+
         $properties = Property::query()
-            ->where('landlord_id', $this->current->id())
+            ->where('landlord_id', $this->current->get()->id)
             ->withCount('units')
             ->orderBy('name')
             ->get()

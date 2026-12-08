@@ -47,7 +47,7 @@ class TenantRequest extends FormRequest
             'phone' => [
                 'required', 'string', 'phone:NG',
                 Rule::unique('tenants', 'phone')
-                    ->where('landlord_id', app(CurrentLandlord::class)->id())
+                    ->where('landlord_id', app(CurrentLandlord::class)->get()->id)
                     ->ignore($tenant instanceof Tenant ? $tenant->id : null),
             ],
             'email' => ['nullable', 'string', 'email', 'max:255'],

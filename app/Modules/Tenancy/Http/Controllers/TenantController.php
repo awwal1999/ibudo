@@ -24,7 +24,7 @@ class TenantController extends Controller
         Gate::authorize('viewAny', Tenant::class);
 
         $tenants = Tenant::query()
-            ->where('landlord_id', $this->current->id())
+            ->where('landlord_id', $this->current->get()->id)
             ->orderBy('name')
             ->get()
             ->map(fn (Tenant $tenant) => [
