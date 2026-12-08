@@ -50,3 +50,8 @@ Collected from Phase 2a task reviews and the final review. Pick up when planning
 - **Portfolio null-object `UnitOccupancy` (Phase 8):** Portfolio relies on Tenancy binding the contract; add a null-object default so Portfolio boots alone.
 - **Unit-label dedupe pre-check before prod migrate (Phase 8):** the case-insensitive unique index fails on existing duplicates; add a pre-check/dedupe step.
 - **SMS failure after invite write (Phase 6):** `InviteService` commits the invite then sends the SMS; a provider failure leaves an open invite nobody received (owner can resend). Queue with retry in Phase 6.
+
+## Phase 2b final re-review (deferred)
+- Phase 8: possible deadlock between TenantController::update (tenant lock then invite update) and AcceptInvite (invite lock then tenant lock); lock invite rows first or retry the transaction.
+- Phase 8: skip computing `nav` on landlord-context pages (duplicate queries).
+- Cosmetic: ManagerInviteHandler emptied-scope message when payload has no scope.
