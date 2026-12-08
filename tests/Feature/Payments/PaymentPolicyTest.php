@@ -68,9 +68,12 @@ class PaymentPolicyTest extends TestCase
 
         $this->assertFalse($this->allows($blind, $landlord, 'viewAny', Payment::class));
         $this->assertFalse($this->allows($blind, $landlord, 'create', [Payment::class, $leaseA]));
+        $this->assertFalse($this->allows($blind, $landlord, 'view', $paymentA));
+        $this->assertFalse($this->allows($blind, $landlord, 'reverse', $paymentA));
 
         $other = $this->createLandlord();
         $this->assertFalse($this->allows($other->owner, $other, 'view', $paymentA));
         $this->assertFalse($this->allows($other->owner, $other, 'create', [Payment::class, $leaseA]));
+        $this->assertFalse($this->allows($other->owner, $other, 'reverse', $paymentA));
     }
 }

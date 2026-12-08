@@ -6,6 +6,7 @@ use App\Models\User;
 use App\Modules\Billing\Actions\GenerateInvoices;
 use App\Modules\Billing\Models\ChargeTemplate;
 use App\Modules\Billing\Models\Invoice;
+use App\Modules\Payments\Models\Payment;
 use App\Modules\Portfolio\Access\CurrentLandlord;
 use App\Modules\Portfolio\Access\LandlordAccess;
 use App\Modules\Portfolio\Enums\LandlordPermission;
@@ -108,5 +109,49 @@ class BillingPolicyTest extends TestCase
 
         $this->assertFalse($this->allows($other->owner, $other, 'create', [Invoice::class, $leaseA]));
         $this->assertFalse($this->allows($other->owner, $other, 'view', $leaseA));
+    }
+
+    public function test_cancelled_lease_takes_no_new_charges(): void
+    {
+        [$landlord, , $leaseA] = $this->portfolio();
+        $leaseA->forceFill(['terminated_on' => $leaseA->starts_on->subDay()])->save();
+        $leaseA = $leaseA->fresh();
+
+        $this->assertTrue($leaseA->isCancelled());
+        $this->assertFalse($this->allows($landlord->owner, $landlord, 'create', [ChargeTemplate::class, $leaseA]));
+        $this->assertFalse($this->allows($landlord->owner, $landlord, 'create', [Invoice::class, $leaseA]));
+        $this->assertFalse($this->allows($landlord->owner, $landlord, 'create', [Payment::class, $leaseA]));
+    }
+
+    public function test_tenant_user_is_denied(): void
+    {
+        [$landlord, , $leaseA] = $this->portfolio();
+        $tenantUser = User::factory()->create();
+        $leaseA->tenant->update(['user_id' => $tenantUser->id]);
+        $leaseA = $leaseA->fresh();
+
+        $this->assertFalse($this->allows($tenantUser, $landlord, 'view', $leaseA));
+        $this->assertFalse($this->allows($tenantUser, $landlord, 'create', [Payment::class, $leaseA]));
+        $this->assertFalse($this->allows($tenantUser, $landlord, 'create', [Invoice::class, $leaseA]));
+        $this->assertFalse($this->allows($tenantUser, $landlord, 'create', [ChargeTemplate::class, $leaseA]));
+    }
+
+    public function test_out_of_scope_and_foreign_records_are_denied(): void
+    {
+        [$landlord, $propertyA, $leaseA, $leaseB] = $this->portfolio();
+        $manager = $this->createManager($landlord, ManagerScope::Selected, [LandlordPermission::TenantsView, LandlordPermission::ChargesManage], [$propertyA])->manager;
+        $templateB = ChargeTemplate::newFor($leaseB, 'Service', Money::of(100, 'NGN'));
+        $other = $this->createLandlord();
+        $foreignLease = Lease::factory()->for(Unit::factory()->for(Property::factory()->for($other)))->create();
+        $foreignTemplate = ChargeTemplate::newFor($foreignLease, 'Service', Money::of(100, 'NGN'));
+        $foreignInvoice = $this->invoice($foreignLease);
+
+        $this->assertFalse($this->allows($manager, $landlord, 'update', $templateB));
+        $this->assertFalse($this->allows($manager, $landlord, 'delete', $templateB));
+        $this->assertFalse($this->allows($other->owner, $other, 'update', $templateB));
+        $this->assertFalse($this->allows($other->owner, $other, 'delete', $templateB));
+        $this->assertFalse($this->allows($landlord->owner, $landlord, 'update', $foreignTemplate));
+        $this->assertFalse($this->allows($landlord->owner, $landlord, 'delete', $foreignTemplate));
+        $this->assertFalse($this->allows($landlord->owner, $landlord, 'voidInvoice', $foreignInvoice));
     }
 }
