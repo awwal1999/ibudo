@@ -143,7 +143,8 @@ class PaymentHttpTest extends TestCase
         $stranger = $this->createLandlord()->owner;
 
         $this->actingAs($landlord->owner)->get(route('payments.proof', $withProof))
-            ->assertOk()->assertDownload("payment-{$withProof->id}-proof.pdf");
+            ->assertOk()->assertDownload("payment-{$withProof->id}-proof.pdf")
+            ->assertHeader('X-Content-Type-Options', 'nosniff');
         $this->actingAs($viewer)->get(route('payments.proof', $withProof))->assertOk();
         $this->actingAs($recorderOnly)->get(route('payments.proof', $withProof))->assertForbidden();
         $this->actingAs($stranger)->get(route('payments.proof', $withProof))->assertForbidden();

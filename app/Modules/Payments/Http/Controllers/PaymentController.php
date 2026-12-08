@@ -103,7 +103,10 @@ class PaymentController extends Controller
 
         abort_if($path === null || ! $disk->exists($path), 404);
 
-        return $disk->download($path, "payment-{$payment->id}-proof.".pathinfo($path, PATHINFO_EXTENSION));
+        // Uploaded content: stop browsers from sniffing it into something executable.
+        return $disk->download($path, "payment-{$payment->id}-proof.".pathinfo($path, PATHINFO_EXTENSION), [
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
     }
 
     private function user(Request $request): User
