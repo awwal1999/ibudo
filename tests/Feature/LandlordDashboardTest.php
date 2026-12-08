@@ -27,7 +27,12 @@ class LandlordDashboardTest extends TestCase
         $tenant = Tenant::factory()->for($landlord)->create(['name' => 'Chinedu']);
         Tenant::factory()->for($landlord)->create(['user_id' => User::factory()]);
         Lease::factory()->for($occupied)->for($tenant)->create(['starts_on' => '2027-01-01', 'ends_on' => '2027-12-31']);
-        Property::factory()->create(); // another landlord's data
+        $other = $this->createLandlord();
+        $otherUnit = Unit::factory()->for(Property::factory()->for($other))->create();
+        Unit::factory()->for(Property::factory()->for($other))->count(2)->create();
+        Tenant::factory()->for($other)->create();
+        $otherTenant = Tenant::factory()->for($other)->create(['user_id' => null]);
+        Lease::factory()->for($otherUnit)->for($otherTenant)->create(['starts_on' => '2027-01-01', 'ends_on' => '2027-12-01']);
 
         $this->actingAs($landlord->owner)->get(route('dashboard'))
             ->assertInertia(fn (AssertableInertia $page) => $page

@@ -91,7 +91,7 @@ class LeaseTest extends TestCase
             'starts_on' => '2026-01-01', 'ends_on' => '2026-12-31',
         ]))->assertSessionHasNoErrors();
         $this->actingAs($owner)->post(route('leases.store'), $this->payload($unit, $tenant, [
-            'starts_on' => '2027-02-01', 'ends_on' => '2028-01-31',
+            'starts_on' => '2027-01-15', 'ends_on' => '2028-01-14',
         ]))->assertSessionHasNoErrors();
 
         $this->assertSame(
@@ -162,6 +162,36 @@ class LeaseTest extends TestCase
         $this->assertNotNull($lease->ended_at);
 
         $this->actingAs($landlord->owner)->post(route('leases.end', $lease))->assertSessionHasErrors('lease');
+    }
+
+    public function test_upcoming_lease_can_be_ended(): void
+    {
+        [$landlord, $unit, $tenant] = $this->setUpLandlord();
+        $lease = Lease::factory()->for($unit)->for($tenant)->create([
+            'starts_on' => '2027-03-01', 'ends_on' => '2027-12-31', 'status' => LeaseStatus::Upcoming,
+        ]);
+
+        $this->actingAs($landlord->owner)->post(route('leases.end', $lease))->assertSessionHasNoErrors();
+
+        $this->assertSame(LeaseStatus::Ended, $lease->fresh()->status);
+        $this->assertNotNull($lease->fresh()->ended_at);
+    }
+
+    public function test_unit_can_be_leased_again_after_lease_ended_early(): void
+    {
+        [$landlord, $unit, $tenant] = $this->setUpLandlord();
+        $lease = Lease::factory()->for($unit)->for($tenant)->create([
+            'starts_on' => '2027-01-01', 'ends_on' => '2027-12-31', 'status' => LeaseStatus::Active,
+        ]);
+
+        $this->actingAs($landlord->owner)->post(route('leases.end', $lease))->assertSessionHasNoErrors();
+
+        $this->actingAs($landlord->owner)->post(route('leases.store'), $this->payload($unit, $tenant, [
+            'starts_on' => '2027-01-15', 'ends_on' => '2028-01-14',
+        ]))->assertSessionHasNoErrors();
+
+        $this->assertSame(2, Lease::where('unit_id', $unit->id)->count());
+        $this->assertSame(LeaseStatus::Active, Lease::where('starts_on', '2027-01-15')->first()->status);
     }
 
     public function test_cannot_end_other_landlords_lease(): void
