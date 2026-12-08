@@ -196,7 +196,7 @@ class AllocationTest extends TestCase
         $this->assertNotNull($reversed->reversed_at);
         $this->assertSame(0, PaymentAllocation::where('payment_id', $first->id)->count());
         $january = Invoice::query()->firstOrFail();
-        $this->assertSame(InvoiceStatus::PartiallyPaid, $january->status);
+        $this->assertSame(InvoiceStatus::Overdue, $january->status);
         $this->assertSame(6_000_000, $january->paid_amount->amount);
         $this->assertSame(4_000_000, app(LeaseAccounts::class)->receivableBalance($lease)->amount);
         $this->assertSame(2, Journal::query()->where('reference_type', $first->getMorphClass())->where('reference_id', $first->id)->count());

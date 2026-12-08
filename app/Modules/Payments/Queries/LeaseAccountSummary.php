@@ -28,7 +28,7 @@ final class LeaseAccountSummary
 
         $outstanding = (int) Invoice::query()
             ->where('lease_id', $lease->id)
-            ->whereIn('status', [InvoiceStatus::Open->value, InvoiceStatus::PartiallyPaid->value])
+            ->whereIn('status', InvoiceStatus::unpaidValues())
             ->sum(DB::raw('total - paid_amount'));
 
         $succeeded = Payment::query()->where('lease_id', $lease->id)->where('status', PaymentStatus::Succeeded->value);

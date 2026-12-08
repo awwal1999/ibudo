@@ -129,7 +129,7 @@ class OneOffAndVoidTest extends TestCase
             }
         }
 
-        $this->assertSame(InvoiceStatus::PartiallyPaid, $paid->fresh()?->status);
+        $this->assertSame(InvoiceStatus::Overdue, $paid->fresh()?->status);
         $this->assertLeaseLedgerMatchesInvoices($lease);
     }
 

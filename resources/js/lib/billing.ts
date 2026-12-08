@@ -6,6 +6,7 @@ export const invoiceStatusVariant: Record<InvoiceStatus, BadgeVariant> = {
     open: 'secondary',
     partially_paid: 'secondary',
     paid: 'default',
+    overdue: 'destructive',
     void: 'outline',
 };
 

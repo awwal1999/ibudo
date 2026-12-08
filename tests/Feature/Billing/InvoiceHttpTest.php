@@ -125,7 +125,7 @@ class InvoiceHttpTest extends TestCase
         $this->actingAs($stranger)->post(route('invoices.store', $lease), ['name' => 'X', 'amount' => '1', 'idempotency_key' => (string) Str::uuid()])->assertForbidden();
         $this->actingAs($stranger)->post(route('invoices.mark-void', $invoice))->assertForbidden();
 
-        $this->assertSame(InvoiceStatus::Open, $invoice->fresh()?->status);
+        $this->assertSame(InvoiceStatus::Overdue, $invoice->fresh()?->status);
         $this->assertSame(1, Invoice::query()->count());
     }
 

@@ -70,7 +70,7 @@ final class GenerateInvoices
                     $lines[] = new InvoiceLineData(InvoiceLineType::Dues, $template->name, $template->amount, $template->id);
                 }
 
-                $issued[] = $this->issue->handle($lease, InvoiceKind::Period, $period, $period->start, $lines);
+                $issued[] = $this->issue->handle($lease, InvoiceKind::Period, $period, $period->start, $lines, $today);
             }
 
             if ($issued !== []) {

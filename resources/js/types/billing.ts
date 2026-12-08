@@ -1,6 +1,11 @@
 import type { Money } from './portfolio';
 
-export type InvoiceStatus = 'open' | 'partially_paid' | 'paid' | 'void';
+export type InvoiceStatus =
+    | 'open'
+    | 'partially_paid'
+    | 'paid'
+    | 'overdue'
+    | 'void';
 
 export type InvoiceLineRow = {
     id: number;

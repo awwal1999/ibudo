@@ -48,7 +48,7 @@ final class AllocateLeasePayments
                 ->select('invoice_lines.*')
                 ->join('invoices', 'invoices.id', '=', 'invoice_lines.invoice_id')
                 ->where('invoices.lease_id', $leaseId)
-                ->whereIn('invoices.status', [InvoiceStatus::Open->value, InvoiceStatus::PartiallyPaid->value])
+                ->whereIn('invoices.status', InvoiceStatus::unpaidValues())
                 ->whereColumn('invoice_lines.paid_amount', '<', 'invoice_lines.amount')
                 ->orderBy('invoices.due_on')
                 ->orderBy('invoices.id')

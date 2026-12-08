@@ -52,7 +52,7 @@ class LeaseAccountPageTest extends TestCase
                 ->where('account.credit.amount', 0)
                 ->has('invoices', 1)
                 ->has('invoices.0.lines', 2)
-                ->where('invoices.0.status', 'partially_paid')
+                ->where('invoices.0.status', 'overdue')
                 ->where('invoices.0.can_void', false)
                 ->has('payments', 1)
                 ->where('payments.0.note', 'Cash')

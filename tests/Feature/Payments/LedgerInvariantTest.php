@@ -149,7 +149,7 @@ class LedgerInvariantTest extends TestCase
 
     private function voidRandomUnpaidInvoice(User $owner): void
     {
-        $invoices = Invoice::query()->where('status', 'open')->where('paid_amount', 0)->orderBy('id')->get();
+        $invoices = Invoice::query()->whereIn('status', ['open', 'overdue'])->where('paid_amount', 0)->orderBy('id')->get();
 
         if ($invoices->isNotEmpty()) {
             app(VoidInvoice::class)->handle($invoices[$this->rng->getInt(0, $invoices->count() - 1)], $owner);

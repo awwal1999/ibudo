@@ -4,6 +4,7 @@ namespace Tests\Concerns;
 
 use App\Modules\Billing\Accounting\LeaseAccounts;
 use App\Modules\Tenancy\Models\Lease;
+use App\Support\BusinessDate;
 use Illuminate\Support\Facades\DB;
 
 trait AssertsLedgerInvariants
@@ -38,7 +39,7 @@ trait AssertsLedgerInvariants
         $balance = app(LeaseAccounts::class)->receivableBalance($lease)->amount;
         $outstanding = (int) DB::table('invoices')
             ->where('lease_id', $lease->id)
-            ->whereIn('status', ['open', 'partially_paid'])
+            ->whereIn('status', ['open', 'partially_paid', 'overdue'])
             ->sum(DB::raw('total - paid_amount'));
         $paid = (int) DB::table('payments')->where('lease_id', $lease->id)->where('status', 'succeeded')->sum('amount');
         $allocated = (int) DB::table('payment_allocations')
@@ -68,11 +69,16 @@ trait AssertsLedgerInvariants
             ->whereRaw('paid_amount <> (select coalesce(sum(l.paid_amount), 0) from invoice_lines l where l.invoice_id = invoices.id)')
             ->count(), 'An invoice paid_amount differs from its lines.');
 
+        // Overdue only while money is owed after the due date. A past-due invoice untouched since midnight may still
+        // read open or part paid until invoices:mark-overdue runs (accepted lag), never the other way round.
         $this->assertSame(0, DB::table('invoices')
             ->where('lease_id', $lease->id)
             ->where('status', '!=', 'void')
-            ->whereRaw("status <> case when paid_amount = 0 then 'open' when paid_amount = total then 'paid' else 'partially_paid' end")
-            ->count(), 'An invoice status disagrees with its paid amount.');
+            ->whereRaw(
+                "not ((status = 'overdue' and paid_amount < total and due_on < ?) or status = case when paid_amount = total then 'paid' when paid_amount = 0 then 'open' else 'partially_paid' end)",
+                [BusinessDate::today()->toDateString()],
+            )
+            ->count(), 'An invoice status disagrees with its paid amount or due date.');
 
         $this->assertEveryJournalBalances();
     }
