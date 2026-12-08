@@ -22,7 +22,6 @@ final class AcceptInvite
         } catch (\Throwable $e) {
             // The transaction rolled back; drop any role state cached on the passed model.
             $user->unsetRelation('roles');
-            $user->forgetCachedPermissions();
 
             throw $e;
         }
