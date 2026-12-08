@@ -3,6 +3,7 @@
 namespace App\Modules\Identity;
 
 use App\Modules\Identity\Contracts\SmsProvider;
+use App\Modules\Identity\Invites\InviteHandlers;
 use App\Modules\Identity\Listeners\SendPhoneVerificationCode;
 use App\Modules\Identity\Sms\LogSmsProvider;
 use Illuminate\Auth\Events\Registered;
@@ -28,6 +29,8 @@ class IdentityServiceProvider extends ServiceProvider
                 default => throw new InvalidArgumentException('Unknown SMS driver ['.config('services.sms.driver').'].'),
             };
         });
+
+        $this->app->singleton(InviteHandlers::class);
     }
 
     public function boot(): void
