@@ -22,14 +22,17 @@ Spec: `docs/superpowers/specs/2026-12-07-mvp-core-collections-design.md` (sectio
 - Every list query and record lookup for customer data uses `visibleTo(AccessScope)`; policies use `LandlordAccess::forUser()`.
 - Invite tokens: only SHA-256 hash stored; 7-day expiry; single use; acceptance requires verified phone equal to invite phone.
 - Invite tokens are 48 random alphanumeric characters (`Str::random(48)`); resend rotates the token on the same row (old token stops working).
-- Invite registration assigns only the invited role. Public registration still creates landlords.
-- Only `manager` and `tenant` roles can be invited.
+- Invite registration creates the account with no role; only `AcceptInvite` grants the invited role (never landlord). Public registration still creates landlords.
+- Only `manager` and `tenant` roles can be invited (`InviteService::create` and `AcceptInvite` both check `Role::isInvitable()`).
+- Tenant invites are superseded per tenant record (any phone); correcting a tenant's phone revokes its open invites, and acceptance requires the tenant's current phone to equal the invite phone.
+- `tenants.view` gates every tenant-facing manager power: granting `tenants.create`, `tenants.edit` or `leases.manage` requires `tenants.view`; lease creation needs `tenants.view` + `leases.manage`; occupant names on property pages need `tenants.view`.
+- The shared `landlord` Inertia prop is sent only on routes carrying `landlord.context` and on `dashboard`.
 - SMS only via SmsProvider; tests use FakeSmsProvider.
 - Money/phone/business-date conventions from 2a unchanged: integer kobo + ISO currency via `Money`; phones E.164 via `PhoneNumber::normalize()` (default `NG`); "today" via `BusinessDate::today()` (`Africa/Lagos`).
 - Landlord routes: `['web', 'auth', 'phone.verified', 'active.role:landlord,manager', 'landlord.context']` (`PortfolioServiceProvider::LANDLORD_MIDDLEWARE`).
 - Manager chooser routes: `['web', 'auth', 'phone.verified', 'active.role:manager']`. Tenant routes: `['web', 'auth', 'phone.verified', 'active.role:tenant']`, never behind `landlord.context`, scoped strictly by `tenants.user_id`.
 - Manager landlord choice lives in session key `LandlordContext::SESSION_KEY = 'manager_landlord_id'`.
-- Audit actions use dotted names (`property.updated`, `manager.revoked`, ...) with `landlordId` set; manager writes recorded via `ManagerAudit`, owner manager-management via `AuditLogger` directly.
+- Audit actions use dotted names (`property.updated`, `manager.revoked`, ...) with `landlordId` set; manager writes recorded via `ManagerAudit`; owner manager-management and all tenant invite actions (owner or manager) via `AuditLogger` directly.
 - Rate limits: `invites.show` and `invites.register` `throttle:30,1`; `invites.accept` `throttle:10,1`; `invites.register.store` `throttle:6,1`; `managers.store`, `manager-invites.resend`, `tenants.invite.store` `throttle:10,1`.
 - Module rules: `Identity` must not import `Portfolio` or `Tenancy`; `Portfolio` must not import `Tenancy` (enforced by `tests/Feature/ModuleBoundaryTest.php`).
 - New migrations: `2026_12_08_000006` .. `2026_12_08_000009`; never edit already-run migrations.
@@ -99,10 +102,10 @@ resources/js/pages/{properties,units,tenants}/*.tsx                 (modify) can
 tests/Concerns/CreatesManagers.php
 tests/Fakes/{FakeSmsProvider,FakeInviteHandler}.php
 tests/Feature/ModuleBoundaryTest.php
-tests/Feature/Portfolio/{ManagerAccessTest,ManagerContextTest,ManagerPortfolioAccessTest,ManagerManagementTest}.php
+tests/Feature/Portfolio/{ManagerAccessTest,ManagerContextTest,ManagerPortfolioAccessTest,ManagerManagementTest,ManagerPagesTest}.php
 tests/Feature/Tenancy/{ManagerTenancyAccessTest,TenantLinkingTest}.php
 tests/Feature/Identity/{InviteServiceTest,InviteAcceptanceTest}.php
-tests/Feature/RouteInventoryTest.php                                 (modify)
+tests/Feature/RouteInventoryTest.php                                 (modify in Tasks 3, 10, 11)
 ```
 
 ---
@@ -1680,8 +1683,8 @@ git commit -m "feat(portfolio): manager assignments, access scope and visibility
 
 **Files:**
 - Create: `app/Modules/Portfolio/Access/LandlordContext.php`, `app/Modules/Portfolio/Http/Controllers/LandlordContextController.php`, `app/Modules/Portfolio/routes-context.php`, `resources/js/pages/landlord/choose.tsx`
-- Modify: `app/Modules/Portfolio/Http/Middleware/ResolveCurrentLandlord.php`, `app/Modules/Portfolio/PortfolioServiceProvider.php`, `app/Http/Controllers/DashboardController.php`, `app/Modules/Tenancy/Queries/LandlordOverview.php`, `app/Http/Middleware/HandleInertiaRequests.php`, `resources/js/types/auth.ts`, `resources/js/types/global.d.ts`, `resources/js/pages/landlord/dashboard.tsx`
-- Test: `tests/Feature/Portfolio/ManagerContextTest.php`
+- Modify: `app/Modules/Portfolio/Http/Middleware/ResolveCurrentLandlord.php`, `app/Modules/Portfolio/PortfolioServiceProvider.php`, `app/Http/Controllers/DashboardController.php`, `app/Modules/Tenancy/Queries/LandlordOverview.php`, `app/Http/Middleware/HandleInertiaRequests.php`, `resources/js/types/auth.ts`, `resources/js/types/global.d.ts`, `resources/js/pages/landlord/dashboard.tsx`, `tests/Feature/RouteInventoryTest.php`
+- Test: `tests/Feature/Portfolio/ManagerContextTest.php`, `tests/Feature/RouteInventoryTest.php`
 
 **Interfaces:**
 - Consumes: `CurrentLandlord::clear()/set()`, `LandlordAccess::flush()/forUserOrFail()`, `LandlordResolver::forOwner()`, `ManagerAssignment::active()`, `AccessScope::grants()`, `visibleTo()` scopes, `Role`.
@@ -1692,7 +1695,8 @@ git commit -m "feat(portfolio): manager assignments, access scope and visibility
   - `landlord.context` redirects managers without a resolvable landlord to `landlord-context.edit`
   - `LandlordOverview::for(AccessScope $scope): array{properties: int, units: int, occupied_units: int, vacant_units: int, tenants: int, offline_tenants: int, active_leases: int, can_view_tenants: bool, ending_soon: list<array{lease_id: int, tenant_id: int, tenant_name: string, unit_label: string, property_name: string, ends_on: string}>}`
   - `DashboardController` returns `Response|RedirectResponse`; landlord and manager active roles render `landlord/dashboard` for the resolved landlord
-  - Shared Inertia prop `landlord: {id: int, display_name: string, role: 'owner'|'manager', permissions: string[], accessible: {id: int, display_name: string}[]} | null`; TS type `LandlordContext` with the same shape; `sharedPageProps.landlord: LandlordContext | null`
+  - Shared Inertia prop `landlord: {id: int, display_name: string, role: 'owner'|'manager', permissions: string[], accessible: {id: int, display_name: string}[]} | null`, non-null only on routes whose gathered middleware contains `landlord.context` or on `dashboard`; TS type `LandlordContext` with the same shape; `sharedPageProps.landlord: LandlordContext | null`
+  - `RouteInventoryTest::OUTSIDE_LANDLORD_CONTEXT` map (`LandlordContextController::class => 'active.role:manager'`) and `test_landlord_module_routes_carry_the_full_middleware_stack()` (all other Portfolio/Tenancy routes need `auth`, `phone.verified`, `active.role:landlord,manager`, `landlord.context`)
 
 - [ ] **Step 1: Write failing tests**
 
@@ -1847,6 +1851,18 @@ class ManagerContextTest extends TestCase
                 ->where('landlord.accessible.0.id', $landlord->id));
     }
 
+    public function test_shared_landlord_prop_is_only_sent_on_landlord_context_routes(): void
+    {
+        $landlord = $this->createLandlord();
+
+        $this->actingAs($landlord->owner)->get(route('dashboard'))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('landlord.id', $landlord->id));
+
+        // CurrentLandlord stays resolved between requests inside one test (and under Octane); the prop must not leak.
+        $this->actingAs($landlord->owner)->get(route('profile.edit'))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('landlord', null));
+    }
+
     public function test_manager_dashboard_is_limited_to_visible_records(): void
     {
         $this->travelTo(Carbon::parse('2027-11-15 10:00:00', 'Africa/Lagos'));
@@ -1892,10 +1908,68 @@ class ManagerContextTest extends TestCase
 }
 ```
 
+Replace `tests/Feature/RouteInventoryTest.php` with:
+
+```php
+<?php
+
+namespace Tests\Feature;
+
+use App\Modules\Portfolio\Http\Controllers\LandlordContextController;
+use Illuminate\Routing\Route as RoutingRoute;
+use Illuminate\Support\Facades\Route;
+use Tests\TestCase;
+
+class RouteInventoryTest extends TestCase
+{
+    /**
+     * Portfolio/Tenancy controllers that deliberately run outside landlord.context, with the role gate they need.
+     *
+     * @var array<class-string, string>
+     */
+    private const OUTSIDE_LANDLORD_CONTEXT = [
+        LandlordContextController::class => 'active.role:manager',
+    ];
+
+    public function test_landlord_module_routes_carry_the_full_middleware_stack(): void
+    {
+        $checked = 0;
+
+        foreach (Route::getRoutes()->getRoutes() as $route) {
+            /** @var RoutingRoute $route */
+            $controller = $route->getControllerClass();
+
+            if ($controller === null || ! str_starts_with($controller, 'App\\Modules\\Portfolio\\') && ! str_starts_with($controller, 'App\\Modules\\Tenancy\\')) {
+                continue;
+            }
+
+            $middleware = $route->gatherMiddleware();
+            $label = $route->methods()[0].' /'.$route->uri();
+
+            foreach (['auth', 'phone.verified'] as $required) {
+                $this->assertContains($required, $middleware, "{$label} is missing {$required}");
+            }
+
+            if (array_key_exists($controller, self::OUTSIDE_LANDLORD_CONTEXT)) {
+                $this->assertContains(self::OUTSIDE_LANDLORD_CONTEXT[$controller], $middleware, "{$label} has the wrong role gate");
+                $this->assertNotContains('landlord.context', $middleware, "{$label} must not resolve a landlord");
+            } else {
+                $this->assertContains('active.role:landlord,manager', $middleware, "{$label} is missing active.role:landlord,manager");
+                $this->assertContains('landlord.context', $middleware, "{$label} is missing landlord.context");
+            }
+
+            $checked++;
+        }
+
+        $this->assertGreaterThan(0, $checked);
+    }
+}
+```
+
 - [ ] **Step 2: Run tests to verify they fail**
 
-Run: `php artisan test tests/Feature/Portfolio/ManagerContextTest.php`
-Expected: FAIL: `active.role:landlord,manager` missing from the middleware list, `Class "App\Modules\Portfolio\Access\LandlordContext" not found`, `Route [landlord-context.edit] not defined`.
+Run: `php artisan test tests/Feature/Portfolio/ManagerContextTest.php tests/Feature/RouteInventoryTest.php`
+Expected: FAIL: `RouteInventoryTest` reports `GET /properties is missing active.role:landlord,manager`; `active.role:landlord,manager` missing from the middleware list, `Class "App\Modules\Portfolio\Access\LandlordContext" not found`, `Route [landlord-context.edit] not defined`.
 
 - [ ] **Step 3: Implement LandlordContext and wire the middleware**
 
@@ -2260,7 +2334,7 @@ final class LandlordOverview
 }
 ```
 
-In `app/Http/Middleware/HandleInertiaRequests.php` add the imports `use App\Models\User;`, `use App\Modules\Portfolio\Access\LandlordAccess;`, `use App\Modules\Portfolio\Access\LandlordContext;`, and replace:
+In `app/Http/Middleware/HandleInertiaRequests.php` add the imports `use App\Models\User;`, `use App\Modules\Portfolio\Access\LandlordAccess;`, `use App\Modules\Portfolio\Access\LandlordContext;`, `use Illuminate\Routing\Route;`, and replace:
 
 ```php
             'landlord' => function () {
@@ -2278,8 +2352,11 @@ with:
             'landlord' => function () use ($request) {
                 $current = app(CurrentLandlord::class);
                 $user = $request->user();
+                $route = $request->route();
+                $inLandlordContext = $route instanceof Route
+                    && (in_array('landlord.context', $route->gatherMiddleware(), true) || $route->getName() === 'dashboard');
 
-                if (! $current->isResolved() || ! $user instanceof User) {
+                if (! $inLandlordContext || ! $current->isResolved() || ! $user instanceof User) {
                     return null;
                 }
 
@@ -2567,7 +2644,7 @@ LandlordDashboard.layout = {
 - [ ] **Step 6: Run tests to verify they pass**
 
 Run: `php artisan test tests/Feature/Portfolio/ManagerContextTest.php && php artisan test`
-Expected: PASS (existing `LandlordContextTest` and `LandlordDashboardTest` still pass: owners resolve as before).
+Expected: PASS (`RouteInventoryTest` included; existing `LandlordContextTest` and `LandlordDashboardTest` still pass: owners resolve as before).
 
 - [ ] **Step 7: Commit**
 
@@ -2594,7 +2671,7 @@ git commit -m "feat(portfolio): landlord context for managers with chooser, scop
   - `PropertyPolicy`: `viewAny` = any access to the current landlord; `create` = `canCreateProperties()`; `view` = `includes(landlord_id, id)`; `update` = `canManageProperty(landlord_id, id)`; `delete` = owner only
   - `UnitPolicy`: `update` = `canManageProperty(unit.landlord_id, unit.property_id)`; `delete` = owner only
   - Audit actions `property.created`, `property.updated`, `unit.created`, `unit.updated`
-  - Inertia props: `properties/index` `can: {create: bool}`; `properties/show` `can: {update: bool, manage_units: bool, create_lease: bool}`; `properties/edit` `can: {delete: bool}`; `units/edit` `can: {delete: bool}`
+  - Inertia props: `properties/index` `can: {create: bool}`; `properties/show` `can: {update: bool, manage_units: bool, create_lease: bool}` (`create_lease` = `tenants.view` + `leases.manage`) and unit rows with `tenant_name` only when the scope grants `tenants.view` (else `null`; `occupied` is always sent); `properties/edit` `can: {delete: bool}`; `units/edit` `can: {delete: bool}`
 
 - [ ] **Step 1: Write failing tests**
 
@@ -2611,6 +2688,7 @@ use App\Modules\Portfolio\Enums\ManagerScope;
 use App\Modules\Portfolio\Models\Landlord;
 use App\Modules\Portfolio\Models\Property;
 use App\Modules\Portfolio\Models\Unit;
+use App\Modules\Tenancy\Models\Lease;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Inertia\Testing\AssertableInertia;
 use Tests\Concerns\CreatesLandlords;
@@ -2638,7 +2716,8 @@ class ManagerPortfolioAccessTest extends TestCase
     public function test_view_only_manager_sees_selected_properties_without_edit_rights(): void
     {
         [$landlord, $a, $b] = $this->landlordWithTwoProperties();
-        Unit::factory()->for($a)->create(['label' => 'Flat 1']);
+        $unit = Unit::factory()->for($a)->create(['label' => 'Flat 1']);
+        Lease::factory()->for($unit)->create();
         $manager = $this->createManager($landlord, ManagerScope::Selected, [], [$a])->manager;
 
         $this->actingAs($manager)->get(route('properties.index'))
@@ -2649,6 +2728,8 @@ class ManagerPortfolioAccessTest extends TestCase
         $this->actingAs($manager)->get(route('properties.show', $a))
             ->assertInertia(fn (AssertableInertia $page) => $page
                 ->has('units', 1)
+                ->where('units.0.occupied', true)
+                ->where('units.0.tenant_name', null)
                 ->where('can.update', false)
                 ->where('can.manage_units', false)
                 ->where('can.create_lease', false));
@@ -2975,12 +3056,12 @@ class PropertyController extends Controller
                 'id' => $unit->id,
                 'label' => $unit->label,
                 'occupied' => array_key_exists($unit->id, $occupants),
-                'tenant_name' => $occupants[$unit->id] ?? null,
+                'tenant_name' => $scope->grants(LandlordPermission::TenantsView) ? ($occupants[$unit->id] ?? null) : null,
             ]),
             'can' => [
                 'update' => $canManage,
                 'manage_units' => $canManage,
-                'create_lease' => $scope->grants(LandlordPermission::LeasesManage),
+                'create_lease' => $scope->grants(LandlordPermission::TenantsView) && $scope->grants(LandlordPermission::LeasesManage),
             ],
         ]);
     }
@@ -3520,11 +3601,11 @@ git commit -m "feat(portfolio): scope-aware property and unit access for manager
 - Consumes: `LandlordAccess::forUser()/forUserOrFail()/isOwner()`, `AccessScope::grants()/includes()`, `Tenant::visibleTo()/isVisibleTo()`, `Lease::visibleTo()`, `Unit::visibleTo()`, `UnitOccupancy`, `ManagerAudit::record()`, `LeaseStatus::label()`.
 - Produces:
   - `TenantPolicy`: `viewAny` = `tenants.view`; `create` = `tenants.create`; `view` = `tenants.view` + visible; `update` = `tenants.edit` + visible; `delete` = owner only
-  - `LeasePolicy`: `create` = `leases.manage`; `update(Lease)` = `leases.manage` + `includes(lease.landlord_id, lease.unit.property_id)`
+  - `LeasePolicy`: `create` = `tenants.view` + `leases.manage`; `update(Lease)` = `leases.manage` + `includes(lease.landlord_id, lease.unit.property_id)`
   - `tenants.store` sets `tenants.created_by_user_id` to the acting user
   - `leases.store` looks up unit and tenant with `visibleTo()` (404 outside scope); `leases.create` lists only visible units and tenants
   - Audit actions `tenant.created`, `tenant.updated`, `lease.created`, `lease.ended`
-  - Inertia props: `tenants/index` `can: {create: bool}`; `tenants/show` `can: {update: bool, create_lease: bool}` and lease rows `can_manage: bool`; `tenants/edit` `can: {delete: bool}`; TS `LeaseRow.can_manage: boolean`
+  - Inertia props: `tenants/index` `can: {create: bool}`; `tenants/show` `can: {update: bool, create_lease: bool}` (`create_lease` = `Gate::allows('create', Lease::class)`) and lease rows `can_manage: bool`; `tenants/edit` `can: {delete: bool}`; TS `LeaseRow.can_manage: boolean`
 
 - [ ] **Step 1: Write failing tests**
 
@@ -3662,7 +3743,7 @@ class ManagerTenancyAccessTest extends TestCase
     public function test_lease_manager_is_limited_to_units_and_tenants_in_scope(): void
     {
         [$landlord, $unitA, $unitB] = $this->portfolio();
-        $manager = $this->selectedManager($landlord, $unitA, [LandlordPermission::LeasesManage]);
+        $manager = $this->selectedManager($landlord, $unitA, [LandlordPermission::TenantsView, LandlordPermission::LeasesManage]);
         $pastInA = Tenant::factory()->for($landlord)->create();
         Lease::factory()->for($unitA)->for($pastInA)->create([
             'starts_on' => '2026-01-01', 'ends_on' => '2026-12-31', 'status' => LeaseStatus::Ended,
@@ -3688,6 +3769,15 @@ class ManagerTenancyAccessTest extends TestCase
         $this->assertSame($manager->id, $log->actor_user_id);
         $this->assertSame($landlord->id, $log->landlord_id);
         $this->assertSame($unitA->id, $log->after['unit_id'] ?? null);
+    }
+
+    public function test_lease_creation_also_needs_tenants_view(): void
+    {
+        [$landlord, $unitA] = $this->portfolio();
+        $manager = $this->selectedManager($landlord, $unitA, [LandlordPermission::LeasesManage]);
+
+        $this->actingAs($manager)->get(route('leases.create'))->assertForbidden();
+        $this->actingAs($manager)->post(route('leases.store'), ['unit_id' => 'x'])->assertForbidden();
     }
 
     public function test_manager_can_end_leases_only_in_scope(): void
@@ -3826,9 +3916,16 @@ class LeasePolicy
 {
     public function __construct(private readonly LandlordAccess $access) {}
 
+    /**
+     * Choosing a tenant for a lease means seeing tenants, so tenants.view is required too.
+     */
     public function create(User $user): bool
     {
-        return $this->access->forUser($user)?->grants(LandlordPermission::LeasesManage) ?? false;
+        $scope = $this->access->forUser($user);
+
+        return $scope !== null
+            && $scope->grants(LandlordPermission::TenantsView)
+            && $scope->grants(LandlordPermission::LeasesManage);
     }
 
     public function update(User $user, Lease $lease): bool
@@ -3956,7 +4053,7 @@ class TenantController extends Controller
                 ]),
             'can' => [
                 'update' => Gate::allows('update', $tenant),
-                'create_lease' => $scope->grants(LandlordPermission::LeasesManage),
+                'create_lease' => Gate::allows('create', Lease::class),
             ],
         ]);
     }
@@ -4469,8 +4566,8 @@ git commit -m "feat(tenancy): scope-aware tenants and leases for managers with a
   - `Invite` model: `const TARGET_TENANT = 'tenant'`, casts `role: Role`, `payload: array<string, mixed>`, dates; `inviter(): BelongsTo<User>`, scope `pending()`, `status(): InviteStatus`, `isPending(): bool`, `static hashToken(string $token): string` (SHA-256 hex)
   - `interface InviteHandler { describe(Invite $invite): string; accept(Invite $invite, User $user): void; }`
   - `InviteHandlers` (singleton): `register(Role $role, class-string<InviteHandler> $handler): void`, `for(Role $role): InviteHandler` (throws `LogicException` if none)
-  - `InviteService`: `const TTL_DAYS = 7`, `const TOKEN_LENGTH = 48`, `create(User $inviter, int $landlordId, Role $role, string $phone, ?string $email = null, ?string $targetType = null, ?int $targetId = null, array<string, mixed> $payload = []): Invite` (revokes the previous open invite for the same landlord/role/phone/target, sends SMS with `url('/invites/{token}')`), `resend(Invite $invite): Invite` (rotates token, resets expiry, sends SMS), `revoke(Invite $invite): void`, `findByToken(string $token): ?Invite`
-  - `AcceptInvite::handle(Invite $invite, User $user): Invite` (transactional, row-locked; idempotent for the same user; throws `InviteUnavailableException` (used/revoked/expired or handler refusal) or `InvitePhoneMismatchException`; assigns the invited role if missing; calls the role's handler; sets `accepted_at`/`accepted_user_id`)
+  - `InviteService`: `const TTL_DAYS = 7`, `const TOKEN_LENGTH = 48`, `create(User $inviter, int $landlordId, Role $role, string $phone, ?string $email = null, ?string $targetType = null, ?int $targetId = null, array<string, mixed> $payload = []): Invite` (revokes previous open invites first: for a target, every open invite of the same landlord/role/target whatever the phone; without a target, open invites of the same landlord/role/phone; sends SMS with `url('/invites/{token}')`), `resend(Invite $invite): Invite` (rotates token, resets expiry, sends SMS), `revoke(Invite $invite): void`, `findByToken(string $token): ?Invite`
+  - `AcceptInvite::handle(Invite $invite, User $user): Invite` (transactional, row-locked; idempotent for the same user; throws `InviteUnavailableException` (used/revoked/expired, non-invitable role `This invite cannot be accepted.`, or handler refusal) or `InvitePhoneMismatchException`; assigns the invited role if missing (the only place an invited role is granted); calls the role's handler; sets `accepted_at`/`accepted_user_id`)
   - `InviteUnavailableException::forStatus(InviteStatus): self` messages: `This invite has already been used.`, `This invite was cancelled.`, `This invite has expired. Ask for a new one.`; `InvitePhoneMismatchException` message `This invite was sent to a different phone number. Sign in with the number that received the SMS.`
   - SMS text: `"{inviter name} invited you to {handler description} on Ibudo. Open {url} within 7 days."`
   - Test helpers: `FakeSmsProvider::lastInviteTokenFor(string $phone): ?string`; `Tests\Fakes\FakeInviteHandler` (`describe()` returns `test the invite flow`, records `$accepted`, throws `InviteUnavailableException($failWith)` when `$failWith` set)
@@ -4689,6 +4786,22 @@ class InviteServiceTest extends TestCase
         }
 
         $this->assertSame([], $this->handler->accepted);
+    }
+
+    public function test_invites_for_non_invitable_roles_are_refused(): void
+    {
+        $user = User::factory()->create(['phone' => self::PHONE]);
+        $invite = Invite::factory()->create(['phone' => self::PHONE, 'role' => Role::Landlord]);
+
+        try {
+            app(AcceptInvite::class)->handle($invite, $user);
+            $this->fail('Expected a non-invitable role to be refused.');
+        } catch (InviteUnavailableException $e) {
+            $this->assertSame('This invite cannot be accepted.', $e->getMessage());
+        }
+
+        $this->assertFalse($user->fresh()?->hasRole(Role::Landlord->value));
+        $this->assertTrue($invite->fresh()?->isPending());
     }
 
     public function test_a_failing_handler_rolls_back_role_and_acceptance(): void
@@ -5104,8 +5217,9 @@ final class InviteService
     ) {}
 
     /**
-     * Issue a new invite and send its link by SMS. Any open invite for the same landlord, role, phone
-     * and target is revoked first, so only the newest link works.
+     * Issue a new invite and send its link by SMS. Open invites it supersedes are revoked first, so only
+     * the newest link works: for a target (e.g. a tenant record) every open invite to that target whatever
+     * phone it went to (the phone may have been corrected); without a target, open invites to the same phone.
      *
      * @param  array<string, mixed>  $payload
      */
@@ -5129,9 +5243,11 @@ final class InviteService
             Invite::query()
                 ->where('landlord_id', $landlordId)
                 ->where('role', $role->value)
-                ->where('phone', $phone)
-                ->where('target_type', $targetType)
-                ->where('target_id', $targetId)
+                ->when(
+                    $targetType !== null,
+                    fn ($query) => $query->where('target_type', $targetType)->where('target_id', $targetId),
+                    fn ($query) => $query->whereNull('target_type')->where('phone', $phone),
+                )
                 ->whereNull('accepted_at')
                 ->whereNull('revoked_at')
                 ->update(['revoked_at' => now()]);
@@ -5253,6 +5369,10 @@ final class AcceptInvite
                 throw InviteUnavailableException::forStatus($status);
             }
 
+            if (! $locked->role->isInvitable()) {
+                throw InviteUnavailableException::forStatus(InviteStatus::Pending);
+            }
+
             if (! $user->hasRole($locked->role->value)) {
                 $user->assignRole($locked->role->value);
             }
@@ -5295,7 +5415,7 @@ git commit -m "feat(identity): invites with hashed single-use tokens, SMS delive
   - `invites.show` GET `/invites/{token}` (`throttle:30,1`, guests and users) renders `auth/invite` with props `state: 'open'|'accepted'|'unavailable'|'invalid'`, `message: string|null`, `viewer: 'guest_new'|'guest_existing'|'unverified'|'mismatch'|'ready'|null`, `token: string`, `invite: {inviter_name, description, role_label, expires_on} | null` (never the invite phone); for guests and unverified users it stores the page as the intended URL
   - `invites.accept` POST `/invites/{token}/accept` (`auth`, `phone.verified`, `throttle:10,1`): on success switches active role to the invited role and redirects to `dashboard`; errors under key `invite`
   - `invites.register` GET `/invites/{token}/register` (`guest`, `throttle:30,1`) renders `auth/invite-register` with `token`, `maskedPhone`, `description`, `passwordRules`; redirects to `invites.show` when the invite is not open or the phone already has an account
-  - `invites.register.store` POST `/invites/{token}/register` (`guest`, `throttle:6,1`): body `name`, `email` (optional), `password`, `password_confirmation`; creates the user with phone = invite phone and ONLY the invited role (active), fires `Registered` (sends OTP), logs in, sets intended URL to `invites.show`, redirects to `phone.verification.notice`
+  - `invites.register.store` POST `/invites/{token}/register` (`guest`, `throttle:6,1`): body `name`, `email` (optional), `password`, `password_confirmation`; creates the user with phone = invite phone and NO role (never landlord; `AcceptInvite` later grants only the invited role and the accept action makes it active), fires `Registered` (sends OTP), logs in, sets intended URL to `invites.show`, redirects to `phone.verification.notice`
 
 - [ ] **Step 1: Write failing tests**
 
@@ -5362,7 +5482,7 @@ class InviteAcceptanceTest extends TestCase
                 ->where('maskedPhone', '+234806****567'));
     }
 
-    public function test_invite_registration_assigns_only_the_invited_role_and_requires_phone_verification(): void
+    public function test_invite_registration_grants_no_role_until_acceptance_and_requires_phone_verification(): void
     {
         $token = $this->issue();
 
@@ -5377,8 +5497,8 @@ class InviteAcceptanceTest extends TestCase
         $user = User::query()->where('phone', self::PHONE)->firstOrFail();
         $this->assertAuthenticatedAs($user);
         $this->assertDatabaseMissing('users', ['phone' => '+2348000000000']);
-        $this->assertSame(['manager'], $user->getRoleNames()->all());
-        $this->assertSame(Role::Manager, $user->activeRole());
+        $this->assertSame([], $user->getRoleNames()->all());
+        $this->assertNull($user->activeRole());
         $this->assertFalse($user->hasVerifiedPhone());
         $this->assertDatabaseMissing('landlords', ['owner_user_id' => $user->id]);
 
@@ -5391,6 +5511,9 @@ class InviteAcceptanceTest extends TestCase
 
         $this->assertCount(1, $this->handler->accepted);
         $this->assertNotNull(Invite::query()->firstOrFail()->accepted_at);
+        $accepted = User::query()->findOrFail($user->id);
+        $this->assertSame(['manager'], $accepted->getRoleNames()->all());
+        $this->assertSame(Role::Manager, $accepted->activeRole());
     }
 
     public function test_public_registration_still_creates_landlords(): void
@@ -5647,7 +5770,6 @@ use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rules\Password;
 use Inertia\Inertia;
@@ -5655,7 +5777,8 @@ use Inertia\Response;
 
 /**
  * Registration for invitees whose phone has no account yet. The phone is fixed to the invite phone and
- * the user receives only the invited role (never landlord). Public registration is unchanged.
+ * the account starts with no role: AcceptInvite grants the invited role (never landlord) once the phone
+ * is verified. Public registration is unchanged.
  */
 class InviteRegistrationController extends Controller
 {
@@ -5699,19 +5822,12 @@ class InviteRegistrationController extends Controller
         ]);
 
         try {
-            $user = DB::transaction(function () use ($invite, $validated): User {
-                $user = User::create([
-                    'name' => $validated['name'],
-                    'phone' => $invite->phone,
-                    'email' => $validated['email'] ?? null,
-                    'password' => $validated['password'],
-                ]);
-
-                $user->assignRole($invite->role->value);
-                $user->switchRole($invite->role);
-
-                return $user;
-            });
+            $user = User::create([
+                'name' => $validated['name'],
+                'phone' => $invite->phone,
+                'email' => $validated['email'] ?? null,
+                'password' => $validated['password'],
+            ]);
         } catch (UniqueConstraintViolationException) {
             return to_route('invites.show', ['token' => $token]);
         }
@@ -6015,24 +6131,23 @@ git commit -m "feat(identity): invite acceptance with verified phone match and i
 
 ---
 
-### Task 8: Manager management for owners (invite, edit, revoke, resend) and manager invite acceptance
+### Task 8 (8a): Manager management backend (handler, policy, requests, controllers)
 
 **Files:**
-- Create: `app/Modules/Portfolio/Invites/ManagerInviteHandler.php`, `app/Modules/Portfolio/Policies/ManagerAssignmentPolicy.php`, `app/Modules/Portfolio/Http/Requests/ManagerAccessRequest.php`, `app/Modules/Portfolio/Http/Requests/ManagerInviteRequest.php`, `app/Modules/Portfolio/Http/Requests/ManagerAssignmentRequest.php`, `app/Modules/Portfolio/Http/Controllers/ManagerController.php`, `app/Modules/Portfolio/Http/Controllers/ManagerInviteController.php`, `resources/js/types/managers.ts`, `resources/js/components/manager-access-fields.tsx`, `resources/js/pages/managers/index.tsx`, `resources/js/pages/managers/create.tsx`, `resources/js/pages/managers/edit.tsx`
-- Modify: `app/Modules/Portfolio/routes.php`, `app/Modules/Portfolio/PortfolioServiceProvider.php`, `resources/js/types/index.ts`
+- Create: `app/Modules/Portfolio/Invites/ManagerInviteHandler.php`, `app/Modules/Portfolio/Policies/ManagerAssignmentPolicy.php`, `app/Modules/Portfolio/Http/Requests/ManagerAccessRequest.php`, `app/Modules/Portfolio/Http/Requests/ManagerInviteRequest.php`, `app/Modules/Portfolio/Http/Requests/ManagerAssignmentRequest.php`, `app/Modules/Portfolio/Http/Controllers/ManagerController.php`, `app/Modules/Portfolio/Http/Controllers/ManagerInviteController.php`
+- Modify: `app/Modules/Portfolio/routes.php`, `app/Modules/Portfolio/PortfolioServiceProvider.php`
 - Test: `tests/Feature/Portfolio/ManagerManagementTest.php`
 
 **Interfaces:**
 - Consumes: `InviteService::create()/resend()/revoke()`, `InviteHandlers::register()`, `InviteHandler`, `InviteUnavailableException`, `Invite`, `InviteStatus`, `AuditLogger::record()`, `CurrentLandlord`, `LandlordAccess::isOwner()`, `LandlordContext::SESSION_KEY`, `ManagerAssignment`, `ManagerScope`, `LandlordPermission::assignable()/options()/label()`, `PhoneNumber::normalize()`.
 - Produces:
-  - `ManagerInviteHandler` (registered for `Role::Manager`): `describe()` = `help manage {display_name}'s properties`; `accept()` refuses the landlord's owner, creates or updates the active assignment from the invite payload (`scope`, `property_ids` filtered to the landlord's properties, `permissions` filtered to valid values), sets session `LandlordContext::SESSION_KEY`, audits `manager.assigned`
+  - `ManagerInviteHandler` (registered for `Role::Manager`): `describe()` = `help manage {display_name}'s properties`; `accept()` refuses the landlord's owner, creates or updates the active assignment from the invite payload (`scope`, `property_ids` filtered to the landlord's properties, `permissions` filtered to valid values), turns a concurrent duplicate insert (`UniqueConstraintViolationException`) into `InviteUnavailableException('You already manage this landlord.')`, sets session `LandlordContext::SESSION_KEY`, audits `manager.assigned`
   - `ManagerAssignmentPolicy`: `viewAny`, `create` = owner of current landlord; `update`, `delete` = owner of the assignment's landlord and assignment active
-  - `ManagerAccessRequest::access(): array{scope: string, property_ids: list<int>, permissions: list<string>}`; validation: `scope` enum, `property_ids` required (min 1, own properties) when `scope=selected`, `permissions.*` in `LandlordPermission::assignable()`
+  - `ManagerAccessRequest::access(): array{scope: string, property_ids: list<int>, permissions: list<string>}`; validation: `scope` enum, `property_ids` required (min 1, own properties) when `scope=selected`, `permissions.*` in `LandlordPermission::assignable()`; any of `tenants.create`, `tenants.edit`, `leases.manage` requires `tenants.view` (message `Tenant and lease actions need "View tenants".`)
   - Routes (landlord middleware): `managers.index` GET `/managers`, `managers.create` GET `/managers/create`, `managers.store` POST `/managers` (`throttle:10,1`), `managers.edit` GET `/managers/{assignment}/edit`, `managers.update` PUT `/managers/{assignment}`, `managers.destroy` DELETE `/managers/{assignment}`, `manager-invites.resend` POST `/manager-invites/{invite}/resend` (`throttle:10,1`), `manager-invites.destroy` DELETE `/manager-invites/{invite}`
   - Store refuses the owner's own phone (`You cannot invite yourself.`) and a phone that already manages this landlord (`This person already manages your properties.`)
   - Audit actions `manager.invited`, `manager.invite_resent`, `manager.invite_revoked`, `manager.updated`, `manager.revoked`, `manager.assigned`
-  - Inertia: `managers/index` `managers: ManagerRow[]`, `invites: ManagerInviteRow[]`; `managers/create` `properties`, `permissions`, `scopes`; `managers/edit` `manager: {id, name, phone} & ManagerAccess` plus the same options
-  - TS types `ManagerRow`, `ManagerInviteRow`, `ManagerAccess`, `ManagerFormOptions`; component `ManagerAccessFields`
+  - Inertia responses (pages built in Task 9): `managers/index` `managers: list<{id, name, phone, scope_label, property_names, permission_labels}>`, `invites: list<{id, phone, scope_label, sent_on, expires_on, expired}>`; `managers/create` `properties`, `permissions`, `scopes`; `managers/edit` `manager: {id, name, phone, scope, property_ids, permissions}` plus the same options
 
 - [ ] **Step 1: Write failing tests**
 
@@ -6104,7 +6219,6 @@ class ManagerManagementTest extends TestCase
 
         $this->actingAs($landlord->owner)->get(route('managers.index'))
             ->assertInertia(fn (AssertableInertia $page) => $page
-                ->component('managers/index')
                 ->has('managers', 0)
                 ->has('invites', 1)
                 ->where('invites.0.phone', self::PHONE)
@@ -6125,6 +6239,8 @@ class ManagerManagementTest extends TestCase
             ->assertSessionHasErrors('property_ids.0');
         $this->actingAs($owner)->post(route('managers.store'), $this->invitePayload(['permissions' => ['payments.view']]))
             ->assertSessionHasErrors('permissions.0');
+        $this->actingAs($owner)->post(route('managers.store'), $this->invitePayload(['permissions' => ['leases.manage']]))
+            ->assertSessionHasErrors(['permissions' => 'Tenant and lease actions need "View tenants".']);
         $this->actingAs($owner)->post(route('managers.store'), $this->invitePayload(['phone' => '12345']))
             ->assertSessionHasErrors('phone');
         $this->actingAs($owner)->post(route('managers.store'), $this->invitePayload(['phone' => $owner->phone]))
@@ -6204,7 +6320,6 @@ class ManagerManagementTest extends TestCase
                 ->where('managers.0.property_names', [$a->name]));
         $this->actingAs($landlord->owner)->get(route('managers.edit', $assignment))
             ->assertInertia(fn (AssertableInertia $page) => $page
-                ->component('managers/edit')
                 ->where('manager.scope', 'selected')
                 ->where('manager.property_ids', [$a->id])
                 ->where('manager.permissions', ['tenants.view'])
@@ -6325,6 +6440,7 @@ use App\Modules\Portfolio\Enums\ManagerScope;
 use App\Modules\Portfolio\Models\Landlord;
 use App\Modules\Portfolio\Models\ManagerAssignment;
 use App\Modules\Portfolio\Models\Property;
+use Illuminate\Database\UniqueConstraintViolationException;
 
 final class ManagerInviteHandler implements InviteHandler
 {
@@ -6372,12 +6488,17 @@ final class ManagerInviteHandler implements InviteHandler
             ->lockForUpdate()
             ->first() ?? new ManagerAssignment;
 
-        $assignment->forceFill([
-            'manager_user_id' => $user->id,
-            'landlord_id' => $landlord->id,
-            'scope' => $scope,
-            'permissions' => $permissions,
-        ])->save();
+        try {
+            $assignment->forceFill([
+                'manager_user_id' => $user->id,
+                'landlord_id' => $landlord->id,
+                'scope' => $scope,
+                'permissions' => $permissions,
+            ])->save();
+        } catch (UniqueConstraintViolationException) {
+            // A concurrent acceptance created the active assignment first (manager_assignments_one_active).
+            throw new InviteUnavailableException('You already manage this landlord.');
+        }
         $assignment->properties()->sync($propertyIds);
 
         session()->put(LandlordContext::SESSION_KEY, $landlord->id);
@@ -6505,6 +6626,7 @@ namespace App\Modules\Portfolio\Http\Requests;
 use App\Modules\Portfolio\Access\CurrentLandlord;
 use App\Modules\Portfolio\Enums\LandlordPermission;
 use App\Modules\Portfolio\Enums\ManagerScope;
+use Closure;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -6527,7 +6649,21 @@ abstract class ManagerAccessRequest extends FormRequest
                 'exclude_unless:scope,selected', 'integer', 'distinct',
                 Rule::exists('properties', 'id')->where('landlord_id', $landlordId),
             ],
-            'permissions' => ['nullable', 'array'],
+            'permissions' => [
+                'nullable', 'array',
+                function (string $attribute, mixed $value, Closure $fail): void {
+                    $values = is_array($value) ? $value : [];
+                    $needsView = array_intersect($values, [
+                        LandlordPermission::TenantsCreate->value,
+                        LandlordPermission::TenantsEdit->value,
+                        LandlordPermission::LeasesManage->value,
+                    ]) !== [];
+
+                    if ($needsView && ! in_array(LandlordPermission::TenantsView->value, $values, true)) {
+                        $fail('Tenant and lease actions need "View tenants".');
+                    }
+                },
+            ],
             'permissions.*' => [
                 'string', 'distinct',
                 Rule::in(array_map(fn (LandlordPermission $permission) => $permission->value, LandlordPermission::assignable())),
@@ -6922,7 +7058,76 @@ class ManagerInviteController extends Controller
 }
 ```
 
-- [ ] **Step 6: Frontend**
+- [ ] **Step 6: Run tests to verify they pass**
+
+Run: `php artisan test tests/Feature/Portfolio/ManagerManagementTest.php && php artisan test`
+Expected: PASS (`InviteServiceTest` and `InviteAcceptanceTest` re-register the fake handler for `Role::Manager` in `setUp()`, overriding the real one). The tests do not call `component()` because `inertia.testing.ensure_pages_exist` is on and the pages arrive in Task 9.
+
+- [ ] **Step 7: Commit**
+
+```bash
+composer lint && composer test
+git add -A
+git commit -m "feat(portfolio): owners invite, edit and revoke managers; manager invite acceptance"
+```
+
+---
+
+### Task 9 (8b): Manager management pages
+
+**Files:**
+- Create: `resources/js/types/managers.ts`, `resources/js/components/manager-access-fields.tsx`, `resources/js/pages/managers/index.tsx`, `resources/js/pages/managers/create.tsx`, `resources/js/pages/managers/edit.tsx`, `tests/Feature/Portfolio/ManagerPagesTest.php`
+- Modify: `resources/js/types/index.ts`
+- Test: `tests/Feature/Portfolio/ManagerPagesTest.php`
+
+**Interfaces:**
+- Consumes: Inertia responses from Task 8 (`managers/index`, `managers/create`, `managers/edit` props), routes `managers.*`, `manager-invites.*`, `ConfirmAction`, `InputError`, `Heading`.
+- Produces:
+  - TS types `ManagerRow`, `ManagerInviteRow`, `ManagerAccess`, `ManagerFormOptions` (re-exported from `@/types`)
+  - `ManagerAccessFields({ properties, permissions, scopes, defaults, errors })`: scope radios, property checkboxes (`property_ids[]`, only when scope is `selected`), permission checkboxes (`permissions[]`)
+  - Pages `managers/index` (active managers with Edit/Remove, pending invites with Resend/Cancel), `managers/create` (phone, email, access fields), `managers/edit` (access fields)
+
+- [ ] **Step 1: Write failing test**
+
+`tests/Feature/Portfolio/ManagerPagesTest.php`:
+
+```php
+<?php
+
+namespace Tests\Feature\Portfolio;
+
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Inertia\Testing\AssertableInertia;
+use Tests\Concerns\CreatesLandlords;
+use Tests\Concerns\CreatesManagers;
+use Tests\TestCase;
+
+class ManagerPagesTest extends TestCase
+{
+    use CreatesLandlords, CreatesManagers, RefreshDatabase;
+
+    public function test_manager_pages_render(): void
+    {
+        $landlord = $this->createLandlord();
+        $assignment = $this->createManager($landlord);
+        $owner = $landlord->owner;
+
+        $this->actingAs($owner)->get(route('managers.index'))
+            ->assertInertia(fn (AssertableInertia $page) => $page->component('managers/index'));
+        $this->actingAs($owner)->get(route('managers.create'))
+            ->assertInertia(fn (AssertableInertia $page) => $page->component('managers/create'));
+        $this->actingAs($owner)->get(route('managers.edit', $assignment))
+            ->assertInertia(fn (AssertableInertia $page) => $page->component('managers/edit'));
+    }
+}
+```
+
+- [ ] **Step 2: Run test to verify it fails**
+
+Run: `php artisan test tests/Feature/Portfolio/ManagerPagesTest.php`
+Expected: FAIL: Inertia reports that the page component file `managers/index` does not exist (`inertia.testing.ensure_pages_exist` is on).
+
+- [ ] **Step 3: Types, access fields component, pages**
 
 `resources/js/types/managers.ts`:
 
@@ -7366,37 +7571,39 @@ ManagersEdit.layout = {
 };
 ```
 
-- [ ] **Step 7: Run tests to verify they pass**
+- [ ] **Step 4: Run tests and build**
 
-Run: `php artisan test tests/Feature/Portfolio/ManagerManagementTest.php && php artisan test`
-Expected: PASS (`InviteServiceTest` and `InviteAcceptanceTest` re-register the fake handler for `Role::Manager` in `setUp()`, overriding the real one).
+Run: `php artisan test tests/Feature/Portfolio && npm run check:fix && npm run build && npm run types:check`
+Expected: PASS, no oxlint/oxfmt/tsc errors.
 
-- [ ] **Step 8: Commit**
+- [ ] **Step 5: Commit**
 
 ```bash
 composer lint && composer test
 npm run check:fix && npm run build && npm run types:check
 git add -A
-git commit -m "feat(portfolio): owners invite, edit and revoke managers; manager invite acceptance"
+git commit -m "feat(ui): manager management pages"
 ```
 
 ---
 
-### Task 9: Tenant account linking and "My homes"
+### Task 10: Tenant account linking and "My homes"
 
 **Files:**
 - Create: `app/Modules/Tenancy/Invites/TenantInviteHandler.php`, `app/Modules/Tenancy/Http/Controllers/TenantInviteController.php`, `app/Modules/Tenancy/Http/Controllers/MyHomesController.php`, `app/Modules/Tenancy/routes-tenant.php`, `resources/js/pages/tenant/homes.tsx`
-- Modify: `app/Modules/Tenancy/TenancyServiceProvider.php`, `app/Modules/Tenancy/routes.php`, `app/Modules/Tenancy/Policies/TenantPolicy.php`, `app/Modules/Tenancy/Http/Controllers/TenantController.php`, `app/Http/Controllers/DashboardController.php`, `resources/js/types/portfolio.ts`, `resources/js/pages/tenants/show.tsx`
-- Test: `tests/Feature/Tenancy/TenantLinkingTest.php`
+- Modify: `app/Modules/Tenancy/TenancyServiceProvider.php`, `app/Modules/Tenancy/routes.php`, `app/Modules/Tenancy/Policies/TenantPolicy.php`, `app/Modules/Tenancy/Http/Controllers/TenantController.php`, `app/Http/Controllers/DashboardController.php`, `resources/js/types/portfolio.ts`, `resources/js/pages/tenants/show.tsx`, `tests/Feature/RouteInventoryTest.php`
+- Test: `tests/Feature/Tenancy/TenantLinkingTest.php`, `tests/Feature/RouteInventoryTest.php`
 
 **Interfaces:**
-- Consumes: `InviteService::create()/revoke()`, `InviteHandlers::register()`, `InviteHandler`, `InviteUnavailableException`, `Invite::TARGET_TENANT`, `InviteStatus`, `ManagerAudit::record()`, `AuditLogger::record()`, `TenantPolicy::update()`, `Lease`, `LeaseStatus::label()`, `Role::Tenant`.
+- Consumes: `InviteService::create()/revoke()`, `InviteHandlers::register()`, `InviteHandler`, `InviteUnavailableException`, `Invite::TARGET_TENANT`, `InviteStatus`, `AuditLogger::record()`, `TenantPolicy::update()`, `Lease`, `LeaseStatus::label()`, `Role::Tenant`.
 - Produces:
-  - `TenantInviteHandler` (registered for `Role::Tenant`): `describe()` = `see your tenancy with {display_name}`; `accept()` locks the target tenant (same landlord), refuses if linked to another user or if the user is already linked to another tenant of this landlord, sets `tenants.user_id`, audits `tenant.linked`
+  - `TenantInviteHandler` (registered for `Role::Tenant`): `describe()` = `see your tenancy with {display_name}`; `accept()` locks the target tenant (same landlord), refuses if the tenant's current phone differs from the invite phone (`This invite is no longer valid.`), if linked to another user, or if the user is already linked to another tenant of this landlord; sets `tenants.user_id`, audits `tenant.linked`
   - `TenantPolicy::invite(User, Tenant): bool` = tenant is offline AND `update` allowed (`tenants.edit` + visible)
-  - Routes (landlord middleware): `tenants.invite.store` POST `/tenants/{tenant}/invite` (`throttle:10,1`; creates or re-issues the invite, audits `tenant.invited` for managers), `tenants.invite.destroy` DELETE `/tenants/{tenant}/invite` (revokes open invites, audits `tenant.invite_revoked` for managers)
+  - Routes (landlord middleware): `tenants.invite.store` POST `/tenants/{tenant}/invite` (`throttle:10,1`; creates or re-issues the invite, audits `tenant.invited` via `AuditLogger` for owners and managers), `tenants.invite.destroy` DELETE `/tenants/{tenant}/invite` (revokes open invites, audits `tenant.invite_revoked` for owners and managers)
+  - `TenantController::update` revokes the tenant's open invites when the phone changes
   - `TenancyServiceProvider::TENANT_MIDDLEWARE = ['web', 'auth', 'phone.verified', 'active.role:tenant']`; route `tenant.homes` GET `/my-homes` renders `tenant/homes` with `homes: list<{lease_id, landlord_name, property_name, property_address, unit_label, starts_on, ends_on, rent: Money, period_label, status, status_label}>` scoped strictly by `tenants.user_id`
   - `DashboardController` redirects active role tenant to `tenant.homes`
+  - `RouteInventoryTest::OUTSIDE_LANDLORD_CONTEXT` gains `MyHomesController::class => 'active.role:tenant'`
   - `tenants/show` props gain `invite: {sent_on: string|null, expires_on: string, expired: boolean} | null` and `can.invite: bool`; TS type `TenantInvite`
 
 - [ ] **Step 1: Write failing tests**
@@ -7477,7 +7684,9 @@ class TenantLinkingTest extends TestCase
         $this->assertSame($tenant->id, $invite->target_id);
         $this->assertSame(self::PHONE, $invite->phone);
         $this->assertStringContainsString("see your tenancy with {$landlord->display_name}", $this->sms->sent[0]['message']);
-        $this->assertDatabaseCount('audit_logs', 0);
+        $log = AuditLog::query()->where('action', 'tenant.invited')->firstOrFail();
+        $this->assertSame($landlord->owner_user_id, $log->actor_user_id);
+        $this->assertSame($landlord->id, $log->landlord_id);
 
         $this->actingAs($landlord->owner)->get(route('tenants.show', $tenant))
             ->assertInertia(fn (AssertableInertia $page) => $page
@@ -7591,6 +7800,39 @@ class TenantLinkingTest extends TestCase
         $this->assertNull($tenant->fresh()?->user_id);
     }
 
+    public function test_correcting_the_tenant_phone_invalidates_the_old_invite(): void
+    {
+        [$landlord, $tenant] = $this->offlineTenantWithLease();
+        $wrongPerson = User::factory()->create(['phone' => self::PHONE]);
+        $this->actingAs($landlord->owner)->post(route('tenants.invite.store', $tenant));
+        $oldToken = (string) $this->sms->lastInviteTokenFor(self::PHONE);
+
+        $this->actingAs($landlord->owner)->put(route('tenants.update', $tenant), [
+            'name' => $tenant->name, 'phone' => '0805 999 0000',
+        ])->assertRedirect(route('tenants.show', $tenant));
+        $this->actingAs($landlord->owner)->post(route('tenants.invite.store', $tenant))
+            ->assertRedirect(route('tenants.show', $tenant));
+
+        $this->assertNotNull($this->sms->lastInviteTokenFor('+2348059990000'));
+        $this->assertSame(1, Invite::query()->whereNull('revoked_at')->count());
+        $this->actingAs($wrongPerson)->from(route('invites.show', $oldToken))->post(route('invites.accept', $oldToken))
+            ->assertSessionHasErrors(['invite' => 'This invite was cancelled.']);
+        $this->assertNull($tenant->fresh()?->user_id);
+    }
+
+    public function test_invite_is_refused_when_the_tenant_phone_no_longer_matches(): void
+    {
+        [$landlord, $tenant] = $this->offlineTenantWithLease();
+        $user = User::factory()->create(['phone' => self::PHONE]);
+        $this->inviteFor($tenant, $landlord->owner);
+        $tenant->forceFill(['phone' => '+2348059990000'])->save();
+
+        $this->expectException(InviteUnavailableException::class);
+        $this->expectExceptionMessage('This invite is no longer valid.');
+
+        app(AcceptInvite::class)->handle(Invite::query()->firstOrFail(), $user);
+    }
+
     public function test_tenant_record_linked_to_another_account_refuses_the_invite(): void
     {
         [$landlord, $tenant] = $this->offlineTenantWithLease();
@@ -7606,9 +7848,24 @@ class TenantLinkingTest extends TestCase
 }
 ```
 
+In `tests/Feature/RouteInventoryTest.php` add the import `use App\Modules\Tenancy\Http\Controllers\MyHomesController;` and replace:
+
+```php
+        LandlordContextController::class => 'active.role:manager',
+    ];
+```
+
+with:
+
+```php
+        LandlordContextController::class => 'active.role:manager',
+        MyHomesController::class => 'active.role:tenant',
+    ];
+```
+
 - [ ] **Step 2: Run tests to verify they fail**
 
-Run: `php artisan test tests/Feature/Tenancy/TenantLinkingTest.php`
+Run: `php artisan test tests/Feature/Tenancy/TenantLinkingTest.php tests/Feature/RouteInventoryTest.php`
 Expected: FAIL with `Route [tenants.invite.store] not defined.` and `No invite handler is registered for role [tenant].`
 
 - [ ] **Step 3: Handler, policy, provider, routes**
@@ -7649,7 +7906,8 @@ final class TenantInviteHandler implements InviteHandler
                 ->first()
             : null;
 
-        if ($tenant === null) {
+        if ($tenant === null || $tenant->phone !== $invite->phone) {
+            // The tenant's phone was corrected after the invite went out: the old recipient must not link.
             throw new InviteUnavailableException('This invite is no longer valid.');
         }
 
@@ -7786,25 +8044,28 @@ namespace App\Modules\Tenancy\Http\Controllers;
 
 use App\Http\Controllers\Controller;
 use App\Models\User;
+use App\Modules\Admin\Audit\AuditLogger;
 use App\Modules\Identity\Enums\Role;
 use App\Modules\Identity\Invites\InviteService;
 use App\Modules\Identity\Models\Invite;
-use App\Modules\Portfolio\Access\ManagerAudit;
 use App\Modules\Tenancy\Models\Tenant;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
 use Inertia\Inertia;
 
+/**
+ * Tenant invites are audited for owners and managers alike (AuditLogger, not ManagerAudit).
+ */
 class TenantInviteController extends Controller
 {
     public function __construct(
         private readonly InviteService $invites,
-        private readonly ManagerAudit $audit,
+        private readonly AuditLogger $audit,
     ) {}
 
     /**
-     * Send the invite, or re-issue it (the previous link stops working).
+     * Send the invite, or re-issue it (every earlier link for this tenant stops working).
      */
     public function store(Request $request, Tenant $tenant): RedirectResponse
     {
@@ -7822,14 +8083,17 @@ class TenantInviteController extends Controller
             $tenant->id,
         );
 
-        $this->audit->record($user, 'tenant.invited', $tenant, after: ['invite_id' => $invite->id, 'phone' => $tenant->phone]);
+        $this->audit->record('tenant.invited', $tenant, after: [
+            'invite_id' => $invite->id,
+            'phone' => $tenant->phone,
+        ], landlordId: $tenant->landlord_id);
 
         Inertia::flash('toast', ['type' => 'success', 'message' => "Invite sent to {$tenant->phone}."]);
 
         return to_route('tenants.show', $tenant);
     }
 
-    public function destroy(Request $request, Tenant $tenant): RedirectResponse
+    public function destroy(Tenant $tenant): RedirectResponse
     {
         Gate::authorize('invite', $tenant);
 
@@ -7844,9 +8108,9 @@ class TenantInviteController extends Controller
             $this->invites->revoke($invite);
         }
 
-        /** @var User $user */
-        $user = $request->user();
-        $this->audit->record($user, 'tenant.invite_revoked', $tenant, after: ['invite_ids' => $open->modelKeys()]);
+        $this->audit->record('tenant.invite_revoked', $tenant, after: [
+            'invite_ids' => $open->modelKeys(),
+        ], landlordId: $tenant->landlord_id);
 
         Inertia::flash('toast', ['type' => 'success', 'message' => 'Invite cancelled.']);
 
@@ -7910,7 +8174,7 @@ In `app/Modules/Tenancy/Http/Controllers/TenantController.php` add the imports `
 ```php
             'can' => [
                 'update' => Gate::allows('update', $tenant),
-                'create_lease' => $scope->grants(LandlordPermission::LeasesManage),
+                'create_lease' => Gate::allows('create', Lease::class),
             ],
         ]);
     }
@@ -7921,7 +8185,7 @@ with:
 ```php
             'can' => [
                 'update' => Gate::allows('update', $tenant),
-                'create_lease' => $scope->grants(LandlordPermission::LeasesManage),
+                'create_lease' => Gate::allows('create', Lease::class),
                 'invite' => Gate::allows('invite', $tenant),
             ],
             'invite' => $this->pendingInvite($tenant),
@@ -7947,6 +8211,56 @@ with:
             'expired' => $invite->status() === InviteStatus::Expired,
         ];
     }
+```
+
+Still in `TenantController.php`, add the import `use App\Modules\Identity\Invites\InviteService;`, replace the constructor:
+
+```php
+    public function __construct(
+        private readonly CurrentLandlord $current,
+        private readonly LandlordAccess $access,
+        private readonly ManagerAudit $audit,
+    ) {}
+```
+
+with:
+
+```php
+    public function __construct(
+        private readonly CurrentLandlord $current,
+        private readonly LandlordAccess $access,
+        private readonly ManagerAudit $audit,
+        private readonly InviteService $invites,
+    ) {}
+```
+
+and in `update()` replace:
+
+```php
+        $before = $this->auditable($tenant);
+        $tenant->update($request->validated());
+
+        $this->audit->record($this->user($request), 'tenant.updated', $tenant, $before, $this->auditable($tenant));
+```
+
+with:
+
+```php
+        $before = $this->auditable($tenant);
+        $tenant->update($request->validated());
+
+        if ($tenant->wasChanged('phone')) {
+            // An invite sent to the old number must not let its recipient link to this tenant.
+            Invite::query()
+                ->where('target_type', Invite::TARGET_TENANT)
+                ->where('target_id', $tenant->id)
+                ->whereNull('accepted_at')
+                ->whereNull('revoked_at')
+                ->get()
+                ->each(fn (Invite $invite) => $this->invites->revoke($invite));
+        }
+
+        $this->audit->record($this->user($request), 'tenant.updated', $tenant, $before, $this->auditable($tenant));
 ```
 
 In `app/Http/Controllers/DashboardController.php` replace:
@@ -8289,7 +8603,7 @@ git commit -m "feat(tenancy): tenant account linking by invite and read-only My 
 
 ---
 
-### Task 10: App shell (landlord switcher, role switcher, permission-gated sidebar) and route inventory
+### Task 11: App shell (landlord switcher, role switcher, permission-gated sidebar) and route inventory
 
 **Files:**
 - Create: `resources/js/components/landlord-switcher.tsx`
@@ -8302,68 +8616,13 @@ git commit -m "feat(tenancy): tenant account linking by invite and read-only My 
   - `LandlordSwitcher({ landlord }: { landlord: LandlordContext })`: dropdown in the sidebar header for active role manager; each item PUTs `landlord-context.update` with `landlord_id`
   - Sidebar: tenant sees `My homes`; landlord/manager see `Dashboard`, `Properties`; `Tenants` when owner role or `tenants.view` in `landlord.permissions`; `Managers` only for active role landlord
   - User menu: "Switch role" items (PUT `active-role.update` with `role`) for every other held role among landlord/manager/tenant
-  - `RouteInventoryTest`: every Portfolio/Tenancy route has `auth` + `phone.verified`; all except `LandlordContextController` (`active.role:manager`) and `MyHomesController` (`active.role:tenant`) have `active.role:landlord,manager` + `landlord.context`; every Phase 2b route exists with its guards and throttles
+  - `RouteInventoryTest::test_phase_2b_routes_exist_with_their_guards()`: every Phase 2b route exists with its guards and throttles (the middleware-stack test and `OUTSIDE_LANDLORD_CONTEXT` map come from Tasks 3 and 10)
 
 - [ ] **Step 1: Write failing test**
 
-Replace `tests/Feature/RouteInventoryTest.php` with:
+In `tests/Feature/RouteInventoryTest.php` (as left by Task 10) add this method after `test_landlord_module_routes_carry_the_full_middleware_stack()`:
 
 ```php
-<?php
-
-namespace Tests\Feature;
-
-use App\Modules\Portfolio\Http\Controllers\LandlordContextController;
-use App\Modules\Tenancy\Http\Controllers\MyHomesController;
-use Illuminate\Routing\Route as RoutingRoute;
-use Illuminate\Support\Facades\Route;
-use Tests\TestCase;
-
-class RouteInventoryTest extends TestCase
-{
-    /**
-     * Portfolio/Tenancy controllers that deliberately run outside landlord.context, with the role gate they need.
-     *
-     * @var array<class-string, string>
-     */
-    private const OUTSIDE_LANDLORD_CONTEXT = [
-        LandlordContextController::class => 'active.role:manager',
-        MyHomesController::class => 'active.role:tenant',
-    ];
-
-    public function test_landlord_module_routes_carry_the_full_middleware_stack(): void
-    {
-        $checked = 0;
-
-        foreach (Route::getRoutes()->getRoutes() as $route) {
-            /** @var RoutingRoute $route */
-            $controller = $route->getControllerClass();
-
-            if ($controller === null || ! str_starts_with($controller, 'App\\Modules\\Portfolio\\') && ! str_starts_with($controller, 'App\\Modules\\Tenancy\\')) {
-                continue;
-            }
-
-            $middleware = $route->gatherMiddleware();
-            $label = $route->methods()[0].' /'.$route->uri();
-
-            foreach (['auth', 'phone.verified'] as $required) {
-                $this->assertContains($required, $middleware, "{$label} is missing {$required}");
-            }
-
-            if (array_key_exists($controller, self::OUTSIDE_LANDLORD_CONTEXT)) {
-                $this->assertContains(self::OUTSIDE_LANDLORD_CONTEXT[$controller], $middleware, "{$label} has the wrong role gate");
-                $this->assertNotContains('landlord.context', $middleware, "{$label} must not resolve a landlord");
-            } else {
-                $this->assertContains('active.role:landlord,manager', $middleware, "{$label} is missing active.role:landlord,manager");
-                $this->assertContains('landlord.context', $middleware, "{$label} is missing landlord.context");
-            }
-
-            $checked++;
-        }
-
-        $this->assertGreaterThan(0, $checked);
-    }
-
     public function test_phase_2b_routes_exist_with_their_guards(): void
     {
         $expected = [
@@ -8397,13 +8656,12 @@ class RouteInventoryTest extends TestCase
 
         $this->assertNotContains('auth', Route::getRoutes()->getByName('invites.show')?->gatherMiddleware() ?? []);
     }
-}
 ```
 
 - [ ] **Step 2: Run test**
 
 Run: `php artisan test tests/Feature/RouteInventoryTest.php`
-Expected: PASS once Tasks 3, 7, 8 and 9 are in (this test is the regression guard for the whole phase; if any route lacks its guard it fails with the route label and the missing middleware).
+Expected: PASS (Tasks 3, 7, 8 and 10 added these routes; this is the phase-wide regression guard: a missing route or guard fails with the route name and the missing middleware).
 
 - [ ] **Step 3: Landlord switcher, sidebar, role switcher**
 
@@ -8701,30 +8959,38 @@ git commit -m "feat(ui): landlord switcher, role switcher and permission-gated s
   4. Add an offline tenant with a lease, click "Invite to Ibudo", accept from a fresh phone: the tenant lands on "My homes" with the lease; the owner's tenant page shows "On Ibudo".
   5. A user holding several roles can switch role from the user menu.
 
+## Known accepted risks
+
+Accepted for the MVP; also recorded in `docs/superpowers/plans/phase-2a-deferred.md` (Phase 7 (Admin) / accepted risks).
+
+- **M4: manager self-link through a phone change.** A manager with `tenants.edit` on a visible offline tenant can change that tenant's phone to their own, send the invite and accept it, linking their own account to the tenant record (read-only "My homes" view of that lease). Every step is audited (`tenant.updated`, `tenant.invited`, `tenant.linked`, all with actor and landlord). Follow-up: owner approval for phone changes on tenants with invites, or an admin alert on `tenant.linked` where the linked user is a manager of that landlord.
+- **M5: unique-phone oracle for selected-scope managers.** `TenantRequest` enforces phone uniqueness across the whole landlord, so a selected-scope manager with `tenants.create` learns that a phone already belongs to a tenant they cannot see. Exposes existence only, never the record. Follow-up: generic error text or owner-side merge flow.
+- **M8: manager-issued tenant invite survives manager revocation.** An open tenant invite sent by a manager stays valid after that manager is revoked; accepting it links the tenant (who only sees their own tenancy). The owner can cancel it from the tenant page. Follow-up: revoke a manager's open tenant invites when the assignment is revoked.
+
 ## Self-Review
 
 **Spec coverage (scope items 1-12):**
-1. Invites (generic table, hashed 48-char token, 7-day expiry, single use, SMS link, resend rotates, revoke): Task 6 (`InviteService`, `Invite`), resend/revoke UI Task 8 (managers) and Task 9 (tenants).
-2. Acceptance (who/what page, verified phone match, invite registration with only the invited role, login-then-accept, idempotent + transactional, clear errors, mismatch without details): Task 6 (`AcceptInvite`), Task 7 (controllers, pages, tests incl. public registration still landlord).
-3. Managers (`manager_assignments` + pivot, partial unique active index, multi-landlord, owner UI list/invite/edit/revoke/resend): Task 2 (schema/model), Task 8 (UI, handler, policy).
+1. Invites (generic table, hashed 48-char token, 7-day expiry, single use, SMS link, resend rotates, revoke): Task 6 (`InviteService`, `Invite`); resend/revoke for managers Task 8, UI Task 9; tenants Task 10. Tenant invites are superseded per target and die when the tenant phone changes (Tasks 6, 10).
+2. Acceptance (who/what page, verified phone match, invite registration with no role until acceptance, login-then-accept, idempotent + transactional, non-invitable roles refused, clear errors, mismatch without details): Task 6 (`AcceptInvite`), Task 7 (controllers, pages, tests incl. public registration still landlord).
+3. Managers (`manager_assignments` + pivot, partial unique active index, multi-landlord, owner list/invite/edit/revoke/resend): Task 2 (schema/model), Task 8 (backend, handler incl. duplicate-insert guard, policy), Task 9 (pages).
 4. Manager powers (`properties.manage` off by default, all vs selected rules, owner-only deletes, no lazy-create): Task 2 (`AccessScope::canCreateProperties/canManageProperty`), Task 4 (policies, tests), Task 3 (no lazy-create test).
-5. Tenant visibility (all vs selected incl. past/upcoming leases + own lease-less tenants, `created_by_user_id`, permission-gated writes, selected-scope lease units): Task 2 (`Tenant::visibleTo`, migration), Task 5 (policies/controllers/tests).
+5. Tenant visibility (all vs selected incl. past/upcoming leases + own lease-less tenants, `created_by_user_id`, permission-gated writes, `tenants.view` required for lease creation, occupant names and as a prerequisite permission, selected-scope lease units): Task 2 (`Tenant::visibleTo`, migration), Task 4 (occupant names), Task 5 (policies/controllers/tests), Task 8 (permission rule).
 6. Access layer (assignment cached per request, property dimension in `allows()`, central `visibleTo` scopes on every list, LeaseController lists/lookups, TenantController::show leases, LandlordOverview, `PropertyPolicy::viewAny`): Tasks 2, 3, 4, 5.
-7. Landlord context (`landlord,manager`, session choice re-validated, auto-select single, chooser for several, revocation next request, shared resolver for middleware + dashboard): Task 3.
-8. Frontend (switcher with `accessible`, `can` props, gated sidebar, manager pages, invite pages, role switcher): Tasks 3, 4, 5, 7, 8, 9, 10.
-9. Tenant linking (invite from tenant page by owner or `tenants.edit` manager, `tenants.user_id`, tenant of many landlords, My homes outside `landlord.context` scoped by `user_id`): Task 9.
-10. Audit (manager writes via `ManagerAudit`; owner manager-management via `AuditLogger`; tests assert actor/landlord/before/after): Tasks 4, 5, 8, 9.
+7. Landlord context (`landlord,manager`, session choice re-validated, auto-select single, chooser for several, revocation next request, shared resolver for middleware + dashboard, shared prop only on context routes): Task 3.
+8. Frontend (switcher with `accessible`, `can` props, gated sidebar, manager pages, invite pages, role switcher): Tasks 3, 4, 5, 7, 9, 10, 11.
+9. Tenant linking (invite from tenant page by owner or `tenants.edit` manager, `tenants.user_id`, tenant of many landlords, My homes outside `landlord.context` scoped by `user_id`): Task 10.
+10. Audit (manager writes via `ManagerAudit`; owner manager-management and all tenant invite actions via `AuditLogger`; tests assert actor/landlord/before/after): Tasks 4, 5, 8, 10.
 11. Module cycle (`UnitOccupancy` contract, `Unit` lease relations removed, boundary test also guards Identity): Task 1.
-12. 2a deferred: `can_manage` (Task 5), status label casing (Task 1), case-insensitive unit labels (Task 1), shared prop null test (Task 1), sibling phone collision + email validation tests (Task 1), route inventory extended (Task 10).
+12. 2a deferred: `can_manage` (Task 5), status label casing (Task 1), case-insensitive unit labels (Task 1), shared prop null test (Tasks 1, 3), sibling phone collision + email validation tests (Task 1), route inventory extended (Tasks 3, 10, 11; green after every task).
 
 **Placeholder scan:** no TBD/TODO/"similar to"; every code step shows full files or exact old/new snippets; every run step has a command and expected result.
 
-**Name/type consistency (checked across tasks):** `LandlordContext::SESSION_KEY` (Tasks 3, 8); `LandlordAccess::forUser()/forUserOrFail()/flush()` (Tasks 2-5, 8, 9); `AccessScope::includes(int $landlordId, int $propertyId)` and `canManageProperty(int $landlordId, int $propertyId)` (Tasks 2, 4, 5); `ManagerAudit::record(User, string, Model, array, array)` (Tasks 4, 5, 9); `UnitOccupancy::occupants(array<int,int>)/hasLeaseHistory(int)` (Tasks 1, 4, 5); `InviteService::create(User, int, Role, string, ?string, ?string, ?int, array)` (Tasks 6, 8, 9); `InviteHandlers::register(Role, class-string)` (Tasks 6, 8, 9, tests); `Invite::TARGET_TENANT` (Task 9); route names `landlord-context.edit/update`, `managers.*`, `manager-invites.*`, `tenants.invite.store/destroy`, `invites.show/accept/register/register.store`, `tenant.homes` match between PHP routes, tests, and Wayfinder imports (`@/routes/landlord-context`, `@/routes/managers`, `@/routes/manager-invites`, `@/routes/tenants/invite`, `@/routes/invites`, `@/routes/invites/register`, `@/routes/tenant`); Inertia prop names (`can.*`, `can_manage`, `status_label`, `landlord.role/permissions/accessible`, `overview.can_view_tenants`, `invite`) match TS types and page components. Fixed inline during review: Portfolio's `UnitOccupancy` docblock no longer names the Tenancy namespace (would trip `ModuleBoundaryTest`); jsonb payload/audit comparisons use `assertEquals` (jsonb reorders keys).
+**Name/type consistency (re-checked after review fixes):** `LandlordContext::SESSION_KEY` (Tasks 3, 8); `LandlordAccess::forUser()/forUserOrFail()/flush()` (Tasks 2-5, 8); `AccessScope::grants()/includes()/canManageProperty()` (Tasks 2, 4, 5); `ManagerAudit::record(User, string, Model, array, array)` (Tasks 4, 5, 10 for `TenantController` only); `AuditLogger::record(string, ?Model, array, array, ?int)` (Tasks 8, 10 incl. `TenantInviteController`); `UnitOccupancy::occupants()/hasLeaseHistory()` (Tasks 1, 4, 5); `InviteService::create(User, int, Role, string, ?string, ?string, ?int, array)` / `revoke(Invite)` (Tasks 6, 8, 10); `InviteHandlers::register(Role, class-string)` (Tasks 6, 8, 10, tests); `InviteUnavailableException::forStatus(InviteStatus::Pending)` message `This invite cannot be accepted.` (Task 6 code and test); `Invite::TARGET_TENANT` (Task 10); `LeasePolicy::create` = `tenants.view` + `leases.manage`, mirrored by `can.create_lease` in `PropertyController` (scope grants) and `TenantController` (`Gate::allows('create', Lease::class)`), and every test that creates leases as a manager grants both (Tasks 5, 8); `RouteInventoryTest::OUTSIDE_LANDLORD_CONTEXT` created in Task 3, extended in Task 10, second test added in Task 11; route names `landlord-context.edit/update`, `managers.*`, `manager-invites.*`, `tenants.invite.store/destroy`, `invites.show/accept/register/register.store`, `tenant.homes` match PHP routes, tests and Wayfinder imports; Task 8 tests avoid `component()` (pages land in Task 9, `ensure_pages_exist` is on) and Task 9's `ManagerPagesTest` asserts them; Inertia prop names (`can.*`, `can_manage`, `status_label`, `tenant_name`, `landlord.role/permissions/accessible`, `overview.can_view_tenants`, `invite`) match TS types and pages. Fixed inline earlier: `UnitOccupancy` docblock no longer names the Tenancy namespace; jsonb payload/audit comparisons use `assertEquals`.
 
 **Assumptions recorded for review:**
-- `invites.payload` (jsonb) and `invites.accepted_user_id` are added beyond the spec's column list: the manager scope/permissions travel with the invite until acceptance, and `accepted_user_id` makes acceptance idempotent.
-- Invite registration assigns the invited role at account creation (before OTP verification and acceptance); acceptance switches the active role to the invited role.
+- `invites.payload` (jsonb) and `invites.accepted_user_id` are added beyond the spec's column list: manager scope/permissions travel with the invite until acceptance; `accepted_user_id` makes acceptance idempotent.
+- Invite registration creates the account with no role; `AcceptInvite` grants the invited role and the accept action makes it active.
 - Only five permissions are offered to managers today (`LandlordPermission::assignable()`); charges/payments/reports keys stay in the enum for later phases.
-- A manager without `tenants.view` sees no tenant figures on the dashboard.
+- A manager without `tenants.view` sees no tenant figures on the dashboard and no occupant names on property pages.
 - A revoked manager is redirected to the chooser (not 403) on the next request.
 - One tenant record per user per landlord (partial unique index).

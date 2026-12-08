@@ -34,3 +34,8 @@ Collected from Phase 2a task reviews and the final review. Pick up when planning
 - Composite FKs for landlord_id consistency (`units (property_id, landlord_id)`, leases).
 - Scheduler: `schedule:run` cron; `->onOneServer()` with multiple servers; sync swallows unique conflicts (report to Sentry).
 - Sequential IDs: 403 vs 404 reveals existence; consider ULID route keys.
+
+## Phase 7 (Admin) / accepted risks (from Phase 2b review)
+- **Manager self-link via phone change:** a manager with `tenants.edit` can set an offline tenant's phone to their own, invite and accept, linking themselves to that tenant (read-only My homes). Audited (`tenant.updated`, `tenant.invited`, `tenant.linked`). Consider owner approval or an admin alert when the linked user manages that landlord.
+- **Unique-phone oracle:** tenant phone uniqueness is landlord-wide, so a selected-scope manager with `tenants.create` learns a phone exists among tenants they cannot see (existence only).
+- **Manager-issued tenant invite survives manager revocation:** stays valid until accepted/expired/cancelled by the owner. Consider revoking a manager's open tenant invites on revocation.
