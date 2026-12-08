@@ -6,10 +6,14 @@ use App\Modules\Portfolio\Http\Controllers\LandlordContextController;
 use App\Modules\Tenancy\Http\Controllers\MyHomesController;
 use Illuminate\Routing\Route as RoutingRoute;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Str;
 use Tests\TestCase;
 
 class RouteInventoryTest extends TestCase
 {
+    /** Modules whose controllers must sit behind the landlord stack unless listed in OUTSIDE_LANDLORD_CONTEXT. */
+    private const MODULE_PREFIXES = ['App\\Modules\\Portfolio\\', 'App\\Modules\\Tenancy\\', 'App\\Modules\\Billing\\', 'App\\Modules\\Payments\\'];
+
     /**
      * Portfolio/Tenancy controllers that deliberately run outside landlord.context, with the role gate they need.
      *
@@ -28,7 +32,7 @@ class RouteInventoryTest extends TestCase
             /** @var RoutingRoute $route */
             $controller = $route->getControllerClass();
 
-            if ($controller === null || ! str_starts_with($controller, 'App\\Modules\\Portfolio\\') && ! str_starts_with($controller, 'App\\Modules\\Tenancy\\')) {
+            if ($controller === null || ! Str::startsWith($controller, self::MODULE_PREFIXES)) {
                 continue;
             }
 
@@ -90,6 +94,27 @@ class RouteInventoryTest extends TestCase
 
         foreach (['tenant.homes', 'landlord-context.edit', 'landlord-context.update'] as $name) {
             $this->assertNotContains('landlord.context', Route::getRoutes()->getByName($name)?->gatherMiddleware() ?? [], "{$name} must not resolve a landlord");
+        }
+    }
+
+    public function test_phase_3a_routes_exist_with_their_guards(): void
+    {
+        $landlordStack = ['auth', 'phone.verified', 'active.role:landlord,manager', 'landlord.context'];
+        $expected = [
+            'charge-templates.store' => $landlordStack,
+            'charge-templates.update' => $landlordStack,
+            'charge-templates.destroy' => $landlordStack,
+            'invoices.store' => $landlordStack,
+            'invoices.mark-void' => $landlordStack,
+        ];
+
+        foreach ($expected as $name => $middleware) {
+            $route = Route::getRoutes()->getByName($name);
+            $this->assertNotNull($route, "Route [{$name}] is missing");
+
+            foreach ($middleware as $required) {
+                $this->assertContains($required, $route->gatherMiddleware(), "{$name} is missing {$required}");
+            }
         }
     }
 }
