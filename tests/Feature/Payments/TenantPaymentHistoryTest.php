@@ -4,9 +4,11 @@ namespace Tests\Feature\Payments;
 
 use App\Modules\Billing\Actions\GenerateInvoices;
 use App\Modules\Billing\Actions\ProcessOverdueInvoices;
+use App\Modules\Payments\Actions\CancelLease;
 use App\Modules\Payments\Actions\RecordOfflinePayment;
 use App\Modules\Payments\Actions\ReversePayment;
 use App\Modules\Payments\Models\Payment;
+use App\Modules\Payments\Models\TenantPaymentEvent;
 use App\Modules\Portfolio\Enums\LandlordPermission;
 use App\Modules\Portfolio\Enums\ManagerScope;
 use App\Modules\Portfolio\Models\Landlord;
@@ -113,5 +115,22 @@ class TenantPaymentHistoryTest extends TestCase
                 ->where('payment_history.average_days_late', null)
                 ->has('payment_history.events', 1)
                 ->where('payment_history.events.0.lease_id', $visible->id));
+    }
+
+    public function test_a_cancelled_lease_leaves_no_overdue_events_in_the_history(): void
+    {
+        // Backdated lease entered by mistake: the nightly run records overdue events, then it is cancelled.
+        $lease = $this->lease($this->home, '2027-01-01');
+        app(ProcessOverdueInvoices::class)->handle($lease);
+        $this->assertGreaterThan(0, TenantPaymentEvent::query()->where('lease_id', $lease->id)->count());
+
+        app(CancelLease::class)->handle($lease, $this->landlord->owner);
+
+        $this->actingAs($this->landlord->owner)->get(route('tenants.show', $this->tenant))
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('payment_history.on_time', 0)
+                ->where('payment_history.late', 0)
+                ->has('payment_history.events', 0));
     }
 }

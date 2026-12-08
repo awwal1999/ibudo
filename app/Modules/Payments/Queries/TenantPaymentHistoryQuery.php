@@ -19,7 +19,7 @@ final class TenantPaymentHistoryQuery implements TenantPaymentHistory
             ->where('tenant_payment_events.landlord_id', $scope->landlordId)
             ->where('tenant_payment_events.tenant_id', $tenant->id)
             ->whereNull('tenant_payment_events.reversed_at')
-            ->whereIn('tenant_payment_events.lease_id', Lease::query()->visibleTo($scope)->select('leases.id'));
+            ->whereIn('tenant_payment_events.lease_id', Lease::query()->visibleTo($scope)->notCancelled()->select('leases.id'));
 
         $late = (clone $events)->where('kind', PaymentEventKind::Late->value);
         $lateCount = (clone $late)->count();

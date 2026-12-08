@@ -154,6 +154,18 @@ class Lease extends Model
     }
 
     /**
+     * Leases that were not cancelled (see isCancelled()).
+     *
+     * @param  Builder<Lease>  $query
+     */
+    public function scopeNotCancelled(Builder $query): void
+    {
+        $query->where(fn (Builder $q) => $q
+            ->whereNull('leases.terminated_on')
+            ->orWhereColumn('leases.terminated_on', '>=', 'leases.starts_on'));
+    }
+
+    /**
      * Leases on units in properties the scope covers.
      *
      * @param  Builder<Lease>  $query
