@@ -45,7 +45,29 @@ export type LeaseRow = {
     period_label: string;
     rent: Money;
     status: 'upcoming' | 'active' | 'ended';
+    status_label: string;
     can_end: boolean;
+    can_manage: boolean;
 };
 
 export type SelectOption = { id: number; label: string };
+
+export type TenantInvite = {
+    sent_on: string | null;
+    expires_on: string;
+    expired: boolean;
+};
+
+export type Home = {
+    lease_id: number;
+    landlord_name: string;
+    property_name: string;
+    property_address: string;
+    unit_label: string;
+    starts_on: string;
+    ends_on: string;
+    rent: Money;
+    period_label: string;
+    status: 'upcoming' | 'active' | 'ended';
+    status_label: string;
+};

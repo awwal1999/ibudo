@@ -34,3 +34,24 @@ Collected from Phase 2a task reviews and the final review. Pick up when planning
 - Composite FKs for landlord_id consistency (`units (property_id, landlord_id)`, leases).
 - Scheduler: `schedule:run` cron; `->onOneServer()` with multiple servers; sync swallows unique conflicts (report to Sentry).
 - Sequential IDs: 403 vs 404 reveals existence; consider ULID route keys.
+
+## Phase 7 (Admin) / accepted risks (from Phase 2b review)
+- **Manager self-link via phone change:** a manager with `tenants.edit` can set an offline tenant's phone to their own, invite and accept, linking themselves to that tenant (read-only My homes). Audited (`tenant.updated`, `tenant.invited`, `tenant.linked`). Consider owner approval or an admin alert when the linked user manages that landlord.
+- **Unique-phone oracle:** tenant phone uniqueness is landlord-wide, so a selected-scope manager with `tenants.create` learns a phone exists among tenants they cannot see (existence only).
+- **Manager-issued tenant invite survives manager revocation:** stays valid until accepted/expired/cancelled by the owner. Consider revoking a manager's open tenant invites on revocation.
+
+## Accepted risks and follow-ups (from Phase 2b final review)
+- **Invite token-holder account-existence oracle:** anyone holding a valid invite link sees `guest_existing` vs `guest_new`, revealing whether the invited phone has an Ibudo account. Accepted: the holder already received the SMS for that phone.
+- **Phone pre-claim via invite link:** someone with the link can register the invited phone before its owner (the OTP still goes to that phone, so verification fails without it). Accepted; revisit if OTP delivery changes.
+- **Multi-tab landlord context drift:** a manager switching landlord in one tab makes other tabs act for the new landlord on their next request. Fix before Phase 3: send a hidden landlord id with every landlord-context write and return 409 on mismatch.
+- **Dependent permissions at acceptance (Phase 7):** `ManagerInviteHandler` keeps `tenants.create` / `tenants.edit` / `leases.manage` even if `tenants.view` is missing from a tampered payload (policies now also require `tenants.view`, so no power leaks). Drop dependent permissions at acceptance.
+- **Revoke a manager's open tenant invites on manager revocation (before Phase 4).**
+- **Save + audit transactional (Phase 8):** most writes save then audit outside one transaction; a failed audit insert leaves an unaudited write.
+- **Portfolio null-object `UnitOccupancy` (Phase 8):** Portfolio relies on Tenancy binding the contract; add a null-object default so Portfolio boots alone.
+- **Unit-label dedupe pre-check before prod migrate (Phase 8):** the case-insensitive unique index fails on existing duplicates; add a pre-check/dedupe step.
+- **SMS failure after invite write (Phase 6):** `InviteService` commits the invite then sends the SMS; a provider failure leaves an open invite nobody received (owner can resend). Queue with retry in Phase 6.
+
+## Phase 2b final re-review (deferred)
+- Phase 8: possible deadlock between TenantController::update (tenant lock then invite update) and AcceptInvite (invite lock then tenant lock); lock invite rows first or retry the transaction.
+- Phase 8: skip computing `nav` on landlord-context pages (duplicate queries).
+- Cosmetic: ManagerInviteHandler emptied-scope message when payload has no scope.

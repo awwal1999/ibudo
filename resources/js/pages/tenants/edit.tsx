@@ -8,9 +8,9 @@ import { Label } from '@/components/ui/label';
 import { destroy, index, update } from '@/routes/tenants';
 import type { TenantDetail } from '@/types';
 
-type Props = { tenant: TenantDetail };
+type Props = { tenant: TenantDetail; can: { delete: boolean } };
 
-export default function TenantsEdit({ tenant }: Props) {
+export default function TenantsEdit({ tenant, can }: Props) {
     const { errors } = usePage().props;
     return (
         <>
@@ -55,17 +55,19 @@ export default function TenantsEdit({ tenant }: Props) {
                         </>
                     )}
                 </Form>
-                <div className="space-y-2 border-t pt-6">
-                    <ConfirmAction
-                        form={destroy.form(tenant.id)}
-                        triggerLabel="Delete tenant"
-                        title="Delete tenant?"
-                        description={`This permanently deletes ${tenant.name}. This cannot be undone.`}
-                        confirmLabel="Delete tenant"
-                        testId="delete-tenant"
-                    />
-                    <InputError message={errors.tenant} />
-                </div>
+                {can.delete && (
+                    <div className="space-y-2 border-t pt-6">
+                        <ConfirmAction
+                            form={destroy.form(tenant.id)}
+                            triggerLabel="Delete tenant"
+                            title="Delete tenant?"
+                            description={`This permanently deletes ${tenant.name}. This cannot be undone.`}
+                            confirmLabel="Delete tenant"
+                            testId="delete-tenant"
+                        />
+                        <InputError message={errors.tenant} />
+                    </div>
+                )}
             </div>
         </>
     );

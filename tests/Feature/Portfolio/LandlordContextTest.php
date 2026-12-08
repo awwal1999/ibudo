@@ -12,6 +12,7 @@ use App\Modules\Portfolio\Enums\LandlordPermission;
 use App\Modules\Portfolio\Models\Landlord;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Route;
+use Inertia\Testing\AssertableInertia;
 use Tests\Concerns\CreatesLandlords;
 use Tests\TestCase;
 
@@ -112,5 +113,14 @@ class LandlordContextTest extends TestCase
 
         $this->assertSame($landlord->id, $log->landlord_id);
         $this->assertInstanceOf(Landlord::class, $landlord->owner->landlord);
+    }
+
+    public function test_shared_landlord_prop_is_null_outside_landlord_routes(): void
+    {
+        $landlord = $this->createLandlord();
+
+        $this->actingAs($landlord->owner)->get(route('profile.edit'))
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('landlord', null));
     }
 }

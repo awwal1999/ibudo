@@ -5,9 +5,9 @@ import { Button } from '@/components/ui/button';
 import { create, index, show } from '@/routes/tenants';
 import type { TenantSummary } from '@/types';
 
-type Props = { tenants: TenantSummary[] };
+type Props = { tenants: TenantSummary[]; can: { create: boolean } };
 
-export default function TenantsIndex({ tenants }: Props) {
+export default function TenantsIndex({ tenants, can }: Props) {
     return (
         <>
             <Head title="Tenants" />
@@ -17,9 +17,11 @@ export default function TenantsIndex({ tenants }: Props) {
                         title="Tenants"
                         description="Everyone renting from you, with or without the app"
                     />
-                    <Button asChild>
-                        <Link href={create()}>Add tenant</Link>
-                    </Button>
+                    {can.create && (
+                        <Button asChild>
+                            <Link href={create()}>Add tenant</Link>
+                        </Button>
+                    )}
                 </div>
 
                 {tenants.length === 0 ? (

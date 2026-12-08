@@ -3,13 +3,20 @@
 namespace App\Modules\Portfolio\Http\Controllers;
 
 use App\Http\Controllers\Controller;
+use App\Models\User;
+use App\Modules\Portfolio\Access\AccessScope;
 use App\Modules\Portfolio\Access\CurrentLandlord;
+use App\Modules\Portfolio\Access\LandlordAccess;
+use App\Modules\Portfolio\Access\ManagerAudit;
+use App\Modules\Portfolio\Contracts\UnitOccupancy;
+use App\Modules\Portfolio\Enums\LandlordPermission;
 use App\Modules\Portfolio\Enums\PropertyType;
 use App\Modules\Portfolio\Http\Requests\PropertyRequest;
 use App\Modules\Portfolio\Models\Property;
 use App\Modules\Portfolio\Models\Unit;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -17,14 +24,21 @@ use Throwable;
 
 class PropertyController extends Controller
 {
-    public function __construct(private readonly CurrentLandlord $current) {}
+    public function __construct(
+        private readonly CurrentLandlord $current,
+        private readonly LandlordAccess $access,
+        private readonly ManagerAudit $audit,
+        private readonly UnitOccupancy $occupancy,
+    ) {}
 
-    public function index(): Response
+    public function index(Request $request): Response
     {
         Gate::authorize('viewAny', Property::class);
 
+        $scope = $this->scope($request);
+
         $properties = Property::query()
-            ->where('landlord_id', $this->current->get()->id)
+            ->visibleTo($scope)
             ->withCount('units')
             ->orderBy('name')
             ->get()
@@ -36,7 +50,10 @@ class PropertyController extends Controller
                 'units_count' => (int) $property->units_count,
             ]);
 
-        return Inertia::render('properties/index', ['properties' => $properties]);
+        return Inertia::render('properties/index', [
+            'properties' => $properties,
+            'can' => ['create' => $scope->canCreateProperties()],
+        ]);
     }
 
     public function create(): Response
@@ -54,18 +71,35 @@ class PropertyController extends Controller
         $property->landlord_id = $this->current->get()->id;
         $property->save();
 
+        $this->audit->record($this->user($request), 'property.created', $property, after: $this->auditable($property));
+
         Inertia::flash('toast', ['type' => 'success', 'message' => 'Property added.']);
 
         return to_route('properties.show', $property);
     }
 
-    public function show(Property $property): Response
+    public function show(Request $request, Property $property): Response
     {
         Gate::authorize('view', $property);
 
+        $scope = $this->scope($request);
+        $units = Unit::query()->visibleTo($scope)->where('property_id', $property->id)->orderBy('label')->get();
+        $occupants = $this->occupancy->occupants($units->map(fn (Unit $unit) => $unit->id)->all());
+        $canManage = $scope->canManageProperty($property->landlord_id, $property->id);
+
         return Inertia::render('properties/show', [
             'property' => $this->detail($property),
-            'units' => $property->units()->with('activeLease.tenant')->orderBy('label')->get()->map(fn (Unit $unit) => $this->unitRow($unit)),
+            'units' => $units->map(fn (Unit $unit) => [
+                'id' => $unit->id,
+                'label' => $unit->label,
+                'occupied' => array_key_exists($unit->id, $occupants),
+                'tenant_name' => $scope->grants(LandlordPermission::TenantsView) ? ($occupants[$unit->id] ?? null) : null,
+            ]),
+            'can' => [
+                'update' => $canManage,
+                'manage_units' => $canManage,
+                'create_lease' => $scope->grants(LandlordPermission::TenantsView) && $scope->grants(LandlordPermission::LeasesManage),
+            ],
         ]);
     }
 
@@ -76,6 +110,7 @@ class PropertyController extends Controller
         return Inertia::render('properties/edit', [
             'property' => $this->detail($property),
             'types' => PropertyType::options(),
+            'can' => ['delete' => Gate::allows('delete', $property)],
         ]);
     }
 
@@ -83,7 +118,10 @@ class PropertyController extends Controller
     {
         Gate::authorize('update', $property);
 
+        $before = $this->auditable($property);
         $property->update($request->validated());
+
+        $this->audit->record($this->user($request), 'property.updated', $property, $before, $this->auditable($property));
 
         Inertia::flash('toast', ['type' => 'success', 'message' => 'Property updated.']);
 
@@ -113,6 +151,19 @@ class PropertyController extends Controller
         return to_route('properties.index');
     }
 
+    private function user(Request $request): User
+    {
+        /** @var User $user */
+        $user = $request->user();
+
+        return $user;
+    }
+
+    private function scope(Request $request): AccessScope
+    {
+        return $this->access->forUserOrFail($this->user($request));
+    }
+
     /**
      * @return array{id: int, name: string, address: string, type: string, type_label: string}
      */
@@ -128,15 +179,10 @@ class PropertyController extends Controller
     }
 
     /**
-     * @return array{id: int, label: string, occupied: bool, tenant_name: string|null}
+     * @return array{name: string, address: string, type: string}
      */
-    private function unitRow(Unit $unit): array
+    private function auditable(Property $property): array
     {
-        return [
-            'id' => $unit->id,
-            'label' => $unit->label,
-            'occupied' => $unit->activeLease !== null,
-            'tenant_name' => $unit->activeLease?->tenant->name,
-        ];
+        return ['name' => $property->name, 'address' => $property->address, 'type' => $property->type->value];
     }
 }

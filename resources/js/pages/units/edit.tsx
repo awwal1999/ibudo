@@ -11,9 +11,10 @@ import { destroy, update } from '@/routes/units';
 type Props = {
     unit: { id: number; label: string };
     property: { id: number; name: string };
+    can: { delete: boolean };
 };
 
-export default function UnitsEdit({ unit, property }: Props) {
+export default function UnitsEdit({ unit, property, can }: Props) {
     const { errors } = usePage().props;
     return (
         <>
@@ -48,17 +49,19 @@ export default function UnitsEdit({ unit, property }: Props) {
                         </>
                     )}
                 </Form>
-                <div className="space-y-2 border-t pt-6">
-                    <ConfirmAction
-                        form={destroy.form(unit.id)}
-                        triggerLabel="Delete unit"
-                        title="Delete unit?"
-                        description={`This permanently deletes unit ${unit.label}. This cannot be undone.`}
-                        confirmLabel="Delete unit"
-                        testId="delete-unit"
-                    />
-                    <InputError message={errors.unit} />
-                </div>
+                {can.delete && (
+                    <div className="space-y-2 border-t pt-6">
+                        <ConfirmAction
+                            form={destroy.form(unit.id)}
+                            triggerLabel="Delete unit"
+                            title="Delete unit?"
+                            description={`This permanently deletes unit ${unit.label}. This cannot be undone.`}
+                            confirmLabel="Delete unit"
+                            testId="delete-unit"
+                        />
+                        <InputError message={errors.unit} />
+                    </div>
+                )}
             </div>
         </>
     );

@@ -1,6 +1,8 @@
 <?php
 
 use App\Modules\Identity\Http\Controllers\ActiveRoleController;
+use App\Modules\Identity\Http\Controllers\InviteController;
+use App\Modules\Identity\Http\Controllers\InviteRegistrationController;
 use App\Modules\Identity\Http\Controllers\PasswordResetController;
 use App\Modules\Identity\Http\Controllers\PhoneVerificationController;
 use Illuminate\Support\Facades\Route;
@@ -28,4 +30,23 @@ Route::middleware('guest')->group(function () {
 
 Route::middleware(['auth', 'phone.verified'])->group(function () {
     Route::put('active-role', [ActiveRoleController::class, 'update'])->name('active-role.update');
+});
+
+Route::get('invites/{token}', [InviteController::class, 'show'])
+    ->middleware('throttle:30,1')
+    ->name('invites.show');
+Route::post('invites/{token}/accept', [InviteController::class, 'accept'])
+    ->middleware(['auth', 'phone.verified', 'throttle:10,1'])
+    ->name('invites.accept');
+Route::post('invites/{token}/logout', [InviteController::class, 'logout'])
+    ->middleware(['auth', 'throttle:10,1'])
+    ->name('invites.logout');
+
+Route::middleware('guest')->group(function () {
+    Route::get('invites/{token}/register', [InviteRegistrationController::class, 'create'])
+        ->middleware('throttle:30,1')
+        ->name('invites.register');
+    Route::post('invites/{token}/register', [InviteRegistrationController::class, 'store'])
+        ->middleware('throttle:6,1')
+        ->name('invites.register.store');
 });

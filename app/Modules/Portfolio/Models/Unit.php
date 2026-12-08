@@ -2,14 +2,12 @@
 
 namespace App\Modules\Portfolio\Models;
 
-use App\Modules\Tenancy\Enums\LeaseStatus;
-use App\Modules\Tenancy\Models\Lease;
+use App\Modules\Portfolio\Access\AccessScope;
 use Database\Factories\UnitFactory;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
-use Illuminate\Database\Eloquent\Relations\HasMany;
-use Illuminate\Database\Eloquent\Relations\HasOne;
 
 /**
  * @property int $id
@@ -17,7 +15,6 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
  * @property int $property_id
  * @property string $label
  * @property-read Property $property
- * @property-read Lease|null $activeLease
  */
 class Unit extends Model
 {
@@ -40,18 +37,16 @@ class Unit extends Model
     }
 
     /**
-     * @return HasMany<Lease, $this>
+     * Units in properties the scope covers.
+     *
+     * @param  Builder<Unit>  $query
      */
-    public function leases(): HasMany
+    public function scopeVisibleTo(Builder $query, AccessScope $scope): void
     {
-        return $this->hasMany(Lease::class);
-    }
+        $query->where('units.landlord_id', $scope->landlordId);
 
-    /**
-     * @return HasOne<Lease, $this>
-     */
-    public function activeLease(): HasOne
-    {
-        return $this->hasOne(Lease::class)->where('status', LeaseStatus::Active->value);
+        if (! $scope->coversAllProperties()) {
+            $query->whereIn('units.property_id', $scope->propertyIds);
+        }
     }
 }

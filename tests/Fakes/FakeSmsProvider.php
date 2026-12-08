@@ -24,4 +24,15 @@ final class FakeSmsProvider implements SmsProvider
 
         return null;
     }
+
+    public function lastInviteTokenFor(string $phone): ?string
+    {
+        foreach (array_reverse($this->sent) as $sms) {
+            if ($sms['to'] === $phone && preg_match('#/invites/([A-Za-z0-9]+)#', $sms['message'], $m) === 1) {
+                return $m[1];
+            }
+        }
+
+        return null;
+    }
 }

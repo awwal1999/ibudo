@@ -2,8 +2,10 @@
 
 namespace App\Modules\Portfolio\Models;
 
+use App\Modules\Portfolio\Access\AccessScope;
 use App\Modules\Portfolio\Enums\PropertyType;
 use Database\Factories\PropertyFactory;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -48,5 +50,19 @@ class Property extends Model
     public function units(): HasMany
     {
         return $this->hasMany(Unit::class);
+    }
+
+    /**
+     * Properties of the scope's landlord that the scope covers.
+     *
+     * @param  Builder<Property>  $query
+     */
+    public function scopeVisibleTo(Builder $query, AccessScope $scope): void
+    {
+        $query->where('properties.landlord_id', $scope->landlordId);
+
+        if (! $scope->coversAllProperties()) {
+            $query->whereIn('properties.id', $scope->propertyIds);
+        }
     }
 }

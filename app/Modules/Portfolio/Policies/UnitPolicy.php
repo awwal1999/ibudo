@@ -12,7 +12,7 @@ class UnitPolicy
 
     public function update(User $user, Unit $unit): bool
     {
-        return $this->access->isOwner($user, $unit->landlord_id);
+        return $this->access->forUser($user)?->canManageProperty($unit->landlord_id, $unit->property_id) ?? false;
     }
 
     public function delete(User $user, Unit $unit): bool

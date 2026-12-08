@@ -8,9 +8,13 @@ import { Label } from '@/components/ui/label';
 import { destroy, index, update } from '@/routes/properties';
 import type { Option, PropertyDetail } from '@/types';
 
-type Props = { property: PropertyDetail; types: Option[] };
+type Props = {
+    property: PropertyDetail;
+    types: Option[];
+    can: { delete: boolean };
+};
 
-export default function PropertiesEdit({ property, types }: Props) {
+export default function PropertiesEdit({ property, types, can }: Props) {
     const { errors } = usePage().props;
     return (
         <>
@@ -65,17 +69,19 @@ export default function PropertiesEdit({ property, types }: Props) {
                     )}
                 </Form>
 
-                <div className="space-y-2 border-t pt-6">
-                    <ConfirmAction
-                        form={destroy.form(property.id)}
-                        triggerLabel="Delete property"
-                        title="Delete property?"
-                        description={`This permanently deletes ${property.name}. This cannot be undone.`}
-                        confirmLabel="Delete property"
-                        testId="delete-property"
-                    />
-                    <InputError message={errors.property} />
-                </div>
+                {can.delete && (
+                    <div className="space-y-2 border-t pt-6">
+                        <ConfirmAction
+                            form={destroy.form(property.id)}
+                            triggerLabel="Delete property"
+                            title="Delete property?"
+                            description={`This permanently deletes ${property.name}. This cannot be undone.`}
+                            confirmLabel="Delete property"
+                            testId="delete-property"
+                        />
+                        <InputError message={errors.property} />
+                    </div>
+                )}
             </div>
         </>
     );

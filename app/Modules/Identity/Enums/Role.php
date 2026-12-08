@@ -16,4 +16,25 @@ enum Role: string
     {
         return in_array($this, [self::StaffSupport, self::StaffFinance, self::StaffOps, self::SuperAdmin], true);
     }
+
+    public function label(): string
+    {
+        return match ($this) {
+            self::Landlord => 'Landlord',
+            self::Manager => 'Manager',
+            self::Tenant => 'Tenant',
+            self::StaffSupport => 'Support staff',
+            self::StaffFinance => 'Finance staff',
+            self::StaffOps => 'Operations staff',
+            self::SuperAdmin => 'Super admin',
+        };
+    }
+
+    /**
+     * Roles that can be granted through an invite link.
+     */
+    public function isInvitable(): bool
+    {
+        return $this === self::Manager || $this === self::Tenant;
+    }
 }

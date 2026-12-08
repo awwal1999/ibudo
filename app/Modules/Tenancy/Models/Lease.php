@@ -2,6 +2,7 @@
 
 namespace App\Modules\Tenancy\Models;
 
+use App\Modules\Portfolio\Access\AccessScope;
 use App\Modules\Portfolio\Models\Unit;
 use App\Modules\Tenancy\Enums\LeasePeriod;
 use App\Modules\Tenancy\Enums\LeaseStatus;
@@ -9,6 +10,7 @@ use App\Support\Casts\MoneyCast;
 use App\Support\Money;
 use Carbon\CarbonImmutable;
 use Database\Factories\LeaseFactory;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -66,5 +68,22 @@ class Lease extends Model
     public function tenant(): BelongsTo
     {
         return $this->belongsTo(Tenant::class);
+    }
+
+    /**
+     * Leases on units in properties the scope covers.
+     *
+     * @param  Builder<Lease>  $query
+     */
+    public function scopeVisibleTo(Builder $query, AccessScope $scope): void
+    {
+        $query->where('leases.landlord_id', $scope->landlordId);
+
+        if (! $scope->coversAllProperties()) {
+            $query->whereIn(
+                'leases.unit_id',
+                Unit::query()->select('units.id')->whereIn('units.property_id', $scope->propertyIds),
+            );
+        }
     }
 }

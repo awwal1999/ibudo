@@ -10,6 +10,15 @@ enum LeaseStatus: string
     case Active = 'active';
     case Ended = 'ended';
 
+    public function label(): string
+    {
+        return match ($this) {
+            self::Upcoming => 'Upcoming',
+            self::Active => 'Active',
+            self::Ended => 'Ended',
+        };
+    }
+
     public static function forDates(CarbonInterface $startsOn, CarbonInterface $endsOn, CarbonInterface $today): self
     {
         if ($startsOn->toDateString() > $today->toDateString()) {

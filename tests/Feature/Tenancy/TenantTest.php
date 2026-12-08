@@ -99,4 +99,29 @@ class TenantTest extends TestCase
         $this->actingAs($owner)->put(route('tenants.update', $foreign), ['name' => '', 'phone' => 'bad'])->assertForbidden();
         $this->actingAs($owner)->delete(route('tenants.destroy', $foreign))->assertForbidden();
     }
+
+    public function test_update_rejects_phone_of_sibling_tenant(): void
+    {
+        $landlord = $this->createLandlord();
+        Tenant::factory()->for($landlord)->create(['phone' => '+2348031111111']);
+        $tenant = Tenant::factory()->for($landlord)->create(['phone' => '+2348032222222']);
+
+        $this->actingAs($landlord->owner)->put(route('tenants.update', $tenant), [
+            'name' => $tenant->name,
+            'phone' => '0803 111 1111',
+        ])->assertSessionHasErrors('phone');
+
+        $this->assertSame('+2348032222222', $tenant->fresh()?->phone);
+    }
+
+    public function test_invalid_email_is_rejected(): void
+    {
+        $landlord = $this->createLandlord();
+
+        $this->actingAs($landlord->owner)->post(route('tenants.store'), [
+            'name' => 'Chinedu', 'phone' => '0803 123 4567', 'email' => 'not-an-email',
+        ])->assertSessionHasErrors('email');
+
+        $this->assertDatabaseCount('tenants', 0);
+    }
 }
