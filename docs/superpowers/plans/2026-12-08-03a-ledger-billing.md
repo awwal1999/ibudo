@@ -59,7 +59,7 @@ Implemented now as described; each is isolated so a different answer changes one
 - **Invoice generation runs inside the lease-creation transaction:** a billing failure rolls back lease creation (safer than a lease with missing invoices). The daily command logs and skips failing leases.
 - **`local` disk has `serve => true`:** Laravel serves files from it only via signed URLs, which this code never generates; proofs are read only through the authorized route.
 - **Currency is NGN everywhere in input parsing** (`MoneyAmount` parses as NGN, as `LeaseRequest` already did). Multi-currency input stays deferred.
-- **Cancel racing a payment or charge:** the policy refuses writes on a cancelled lease; if a cancel commits between the policy check and the write, the action re-checks under the lease lock and throws `LogicException` (a 500 for that rare request, nothing written).
+- **Cancel racing a payment or charge:** the policy refuses writes on a cancelled lease; if a cancel commits between the policy check and the write, the action re-checks under the lease lock and throws `LeaseCancelledException`, which the payment and one-off charge controllers map to a `lease` form error ("This lease was cancelled."); nothing is written.
 - **Save + audit not in one transaction** (same as 2b, Phase 8 item): money writes commit, then the audit row is inserted.
 
 ## Deferred to 3b
