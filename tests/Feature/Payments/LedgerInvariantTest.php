@@ -22,6 +22,8 @@ use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Random\Engine\Mt19937;
+use Random\Randomizer;
 use Tests\Concerns\AssertsLedgerInvariants;
 use Tests\Concerns\CreatesLandlords;
 use Tests\TestCase;
@@ -29,6 +31,9 @@ use Tests\TestCase;
 class LedgerInvariantTest extends TestCase
 {
     use AssertsLedgerInvariants, CreatesLandlords, RefreshDatabase;
+
+    /** Own seeded generator: the global mt_rand stream is shared with factories, so it varies with test order. */
+    private Randomizer $rng;
 
     /**
      * @return array<string, array{int}>
@@ -44,7 +49,7 @@ class LedgerInvariantTest extends TestCase
     #[DataProvider('seeds')]
     public function test_random_operations_keep_the_ledger_and_invoices_consistent(int $seed): void
     {
-        mt_srand($seed);
+        $this->rng = new Randomizer(new Mt19937($seed));
         $start = CarbonImmutable::parse('2027-01-01 09:00:00', 'Africa/Lagos');
         $this->travelTo($start);
 
@@ -68,17 +73,17 @@ class LedgerInvariantTest extends TestCase
 
             app(GenerateInvoices::class)->handle($lease);
 
-            $roll = mt_rand(1, 12);
+            $roll = $this->rng->getInt(1, 12);
 
             if ($roll <= 2) {
                 // One in four submissions replays an earlier form (double click / retry): no second write.
-                $replay = $keys !== [] && mt_rand(1, 4) === 1;
-                $key = $replay ? $keys[mt_rand(0, count($keys) - 1)] : (string) Str::uuid();
+                $replay = $keys !== [] && $this->rng->getInt(1, 4) === 1;
+                $key = $replay ? $keys[$this->rng->getInt(0, count($keys) - 1)] : (string) Str::uuid();
                 $before = Payment::count();
                 app(RecordOfflinePayment::class)->handle(
                     $lease,
-                    Money::of(mt_rand(1, 1_200) * 10_000, 'NGN'),
-                    $date->subDays(mt_rand(0, 20)),
+                    Money::of($this->rng->getInt(1, 1_200) * 10_000, 'NGN'),
+                    $date->subDays($this->rng->getInt(0, 20)),
                     null,
                     null,
                     $owner,
@@ -89,12 +94,12 @@ class LedgerInvariantTest extends TestCase
             } elseif ($roll === 3) {
                 $reversals += $this->reverseRandomPayment($owner);
             } elseif ($roll === 4) {
-                app(CreateOneOffCharge::class)->handle($lease, 'Repair', Money::of(mt_rand(1, 500) * 10_000, 'NGN'), $date->addDays(mt_rand(0, 30)));
+                app(CreateOneOffCharge::class)->handle($lease, 'Repair', Money::of($this->rng->getInt(1, 500) * 10_000, 'NGN'), $date->addDays($this->rng->getInt(0, 30)));
             } elseif ($roll === 5) {
                 $this->voidRandomUnpaidInvoice($owner);
             } elseif ($roll === 6) {
                 // Set or move the last day (today or later); billing follows it from the next generation.
-                $lastDay = $date->addDays(mt_rand(0, 200));
+                $lastDay = $date->addDays($this->rng->getInt(0, 200));
                 $endsOn = $lease->ends_on->toDateString();
                 app(EndLease::class)->handle($lease->fresh() ?? $lease, $lastDay->toDateString() > $endsOn ? CarbonImmutable::parse($endsOn) : $lastDay);
             }
@@ -127,7 +132,7 @@ class LedgerInvariantTest extends TestCase
             return 0;
         }
 
-        app(ReversePayment::class)->handle($payments[mt_rand(0, $payments->count() - 1)], 'Scenario', $owner);
+        app(ReversePayment::class)->handle($payments[$this->rng->getInt(0, $payments->count() - 1)], 'Scenario', $owner);
 
         return 1;
     }
@@ -137,7 +142,7 @@ class LedgerInvariantTest extends TestCase
         $invoices = Invoice::query()->where('status', 'open')->where('paid_amount', 0)->orderBy('id')->get();
 
         if ($invoices->isNotEmpty()) {
-            app(VoidInvoice::class)->handle($invoices[mt_rand(0, $invoices->count() - 1)], $owner);
+            app(VoidInvoice::class)->handle($invoices[$this->rng->getInt(0, $invoices->count() - 1)], $owner);
         }
     }
 }
