@@ -16,10 +16,12 @@ use App\Modules\Portfolio\Models\Property;
 use App\Modules\Portfolio\Models\Unit;
 use App\Modules\Tenancy\Actions\EndLease;
 use App\Modules\Tenancy\Enums\LeasePeriod;
+use App\Modules\Tenancy\Enums\LeaseStatus;
 use App\Modules\Tenancy\Models\Lease;
 use App\Support\Money;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Str;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Random\Engine\Mt19937;
@@ -40,7 +42,7 @@ class LedgerInvariantTest extends TestCase
      */
     public static function seeds(): array
     {
-        return ['seed 20261208' => [20261208], 'seed 7' => [7], 'seed 424242' => [424242]];
+        return ['seed 20261209' => [20261209], 'seed 7' => [7], 'seed 424242' => [424242]];
     }
 
     /**
@@ -66,11 +68,14 @@ class LedgerInvariantTest extends TestCase
         $reversals = 0;
         $keys = [];
 
-        for ($day = 0; $day < 150; $day++) {
+        // 240 days so a last day can pass and the daily sync ends the lease mid-run (seed 7 does).
+        for ($day = 0; $day < 240; $day++) {
             $today = $start->addDays($day);
             $this->travelTo($today);
             $date = CarbonImmutable::parse($today->toDateString());
 
+            // The daily jobs, in production order: statuses at 00:05, then invoices.
+            Artisan::call('leases:sync-statuses');
             app(GenerateInvoices::class)->handle($lease);
 
             $roll = $this->rng->getInt(1, 12);
@@ -98,10 +103,15 @@ class LedgerInvariantTest extends TestCase
             } elseif ($roll === 5) {
                 $this->voidRandomUnpaidInvoice($owner);
             } elseif ($roll === 6) {
-                // Set or move the last day (today or later); billing follows it from the next generation.
+                // Set or move the last day (today or later) while still active; once the sync has ended the lease
+                // it is final. Billing follows the last day from the next generation.
                 $lastDay = $date->addDays($this->rng->getInt(0, 200));
                 $endsOn = $lease->ends_on->toDateString();
-                app(EndLease::class)->handle($lease->fresh() ?? $lease, $lastDay->toDateString() > $endsOn ? CarbonImmutable::parse($endsOn) : $lastDay);
+                $current = $lease->fresh() ?? $lease;
+
+                if ($current->status === LeaseStatus::Active) {
+                    app(EndLease::class)->handle($current, $lastDay->toDateString() > $endsOn ? CarbonImmutable::parse($endsOn) : $lastDay);
+                }
             }
 
             $this->assertLeaseLedgerMatchesInvoices($lease);
