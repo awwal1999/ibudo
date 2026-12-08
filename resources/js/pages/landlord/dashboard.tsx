@@ -1,9 +1,12 @@
 import { Head, Link, usePage } from '@inertiajs/react';
 import Heading from '@/components/heading';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { formatMoney } from '@/lib/money';
 import { dashboard } from '@/routes';
+import { show as showLease } from '@/routes/leases';
 import { index as propertiesIndex } from '@/routes/properties';
 import { show as showTenant } from '@/routes/tenants';
+import type { CollectionsOverview, CollectionsPeriod } from '@/types';
 
 type Overview = {
     properties: number;
@@ -52,10 +55,100 @@ function Stat({
     );
 }
 
+function PeriodCard({ period }: { period: CollectionsPeriod }) {
+    return (
+        <Card>
+            <CardHeader className="pb-2">
+                <CardTitle className="text-sm font-medium text-muted-foreground">
+                    {period.label}
+                </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-1">
+                <div className="text-2xl font-semibold tabular-nums">
+                    {formatMoney(period.collected)}
+                </div>
+                <p className="text-xs text-muted-foreground">
+                    received · {formatMoney(period.expected)} due
+                </p>
+            </CardContent>
+        </Card>
+    );
+}
+
+function Collections({ collections }: { collections: CollectionsOverview }) {
+    return (
+        <section className="space-y-4">
+            <h2 className="text-lg font-semibold">Collections</h2>
+            <div className="grid gap-4 sm:grid-cols-3">
+                <PeriodCard period={collections.month} />
+                <PeriodCard period={collections.year} />
+                <Card>
+                    <CardHeader className="pb-2">
+                        <CardTitle className="text-sm font-medium text-muted-foreground">
+                            Overdue
+                        </CardTitle>
+                    </CardHeader>
+                    <CardContent className="space-y-1">
+                        <div className="text-2xl font-semibold tabular-nums">
+                            {formatMoney(collections.overdue_total)}
+                        </div>
+                        <p className="text-xs text-muted-foreground">
+                            on {collections.overdue_leases}{' '}
+                            {collections.overdue_leases === 1
+                                ? 'lease'
+                                : 'leases'}
+                        </p>
+                    </CardContent>
+                </Card>
+            </div>
+            {collections.overdue.length === 0 ? (
+                <p className="text-sm text-muted-foreground">
+                    Nothing overdue.
+                </p>
+            ) : (
+                <ul className="divide-y rounded-md border text-sm">
+                    {collections.overdue.map((row) => (
+                        <li
+                            key={row.lease_id}
+                            className="flex items-center justify-between gap-4 p-3"
+                        >
+                            <div>
+                                <Link
+                                    href={showLease(row.lease_id)}
+                                    className="font-medium hover:underline"
+                                >
+                                    {row.tenant_name}
+                                </Link>
+                                <div className="text-muted-foreground">
+                                    {row.property_name} · {row.unit_label}
+                                </div>
+                            </div>
+                            <div className="text-right tabular-nums">
+                                <div>{formatMoney(row.outstanding)}</div>
+                                <div className="text-muted-foreground">
+                                    {row.days_late}{' '}
+                                    {row.days_late === 1 ? 'day' : 'days'} late
+                                </div>
+                            </div>
+                        </li>
+                    ))}
+                </ul>
+            )}
+            {collections.overdue_leases > collections.overdue.length && (
+                <p className="text-xs text-muted-foreground">
+                    Showing the {collections.overdue.length} longest overdue.
+                </p>
+            )}
+        </section>
+    );
+}
+
 export default function LandlordDashboard({
     overview,
+    collections,
 }: {
     overview: Overview;
+    collections: CollectionsOverview | null;
 }) {
     const isManager = usePage().props.auth.activeRole === 'manager';
 
@@ -99,6 +192,8 @@ export default function LandlordDashboard({
                         )}
                     </div>
                 )}
+
+                {collections && <Collections collections={collections} />}
 
                 {overview.can_view_tenants && (
                     <section className="space-y-2">

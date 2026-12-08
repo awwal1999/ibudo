@@ -5,11 +5,13 @@ namespace App\Modules\Billing\Models;
 use App\Modules\Billing\Enums\InvoiceKind;
 use App\Modules\Billing\Enums\InvoiceLineType;
 use App\Modules\Billing\Enums\InvoiceStatus;
+use App\Modules\Portfolio\Access\AccessScope;
 use App\Modules\Tenancy\Models\Lease;
 use App\Support\BusinessDate;
 use App\Support\Casts\MoneyCast;
 use App\Support\Money;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -102,5 +104,19 @@ class Invoice extends Model
 
         $this->status = InvoiceStatus::for($this->paid_amount->amount, $this->total->amount, $this->due_on, $today ?? BusinessDate::today());
         $this->save();
+    }
+
+    /**
+     * Invoices on leases the scope can see.
+     *
+     * @param  Builder<Invoice>  $query
+     */
+    public function scopeVisibleTo(Builder $query, AccessScope $scope): void
+    {
+        $query->where('invoices.landlord_id', $scope->landlordId);
+
+        if (! $scope->coversAllProperties()) {
+            $query->whereIn('invoices.lease_id', Lease::query()->visibleTo($scope)->select('leases.id'));
+        }
     }
 }

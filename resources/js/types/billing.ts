@@ -126,3 +126,24 @@ export type PaymentHistory = {
     average_days_late: string | null;
     events: PaymentEventRow[];
 };
+
+export type CollectionsPeriod = {
+    label: string;
+    expected: Money;
+    collected: Money;
+};
+
+export type CollectionsOverview = {
+    month: CollectionsPeriod;
+    year: CollectionsPeriod;
+    overdue_total: Money;
+    overdue_leases: number;
+    overdue: {
+        lease_id: number;
+        tenant_name: string;
+        unit_label: string;
+        property_name: string;
+        outstanding: Money;
+        days_late: number;
+    }[];
+};
