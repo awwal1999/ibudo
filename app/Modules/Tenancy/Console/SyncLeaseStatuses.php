@@ -20,7 +20,7 @@ class SyncLeaseStatuses extends Command
 
         $ended = Lease::query()
             ->whereIn('status', [LeaseStatus::Active->value, LeaseStatus::Upcoming->value])
-            ->where('ends_on', '<', $today)
+            ->whereRaw('coalesce(terminated_on, ends_on) < ?', [$today])
             ->update(['status' => LeaseStatus::Ended->value, 'ended_at' => now()]);
 
         $activated = 0;

@@ -42,11 +42,15 @@ export type LeaseRow = {
     property_name: string;
     starts_on: string;
     ends_on: string;
+    terminated_on: string | null;
+    default_last_day: string;
+    min_last_day: string;
     period_label: string;
     rent: Money;
     status: 'upcoming' | 'active' | 'ended';
     status_label: string;
     can_end: boolean;
+    can_change_last_day: boolean;
     can_manage: boolean;
 };
 

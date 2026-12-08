@@ -27,6 +27,8 @@ use Illuminate\Support\Carbon;
  * @property LeasePeriod $period
  * @property LeaseStatus $status
  * @property Carbon|null $ended_at
+ * @property CarbonImmutable|null $terminated_on
+ * @property CarbonImmutable $billing_starts_on
  * @property-read Unit $unit
  * @property-read Tenant $tenant
  */
@@ -45,6 +47,8 @@ class Lease extends Model
             'period' => LeasePeriod::class,
             'status' => LeaseStatus::class,
             'ended_at' => 'datetime',
+            'terminated_on' => 'immutable_date',
+            'billing_starts_on' => 'immutable_date',
             'rent' => MoneyCast::class.':rent_amount,currency',
         ];
     }
@@ -68,6 +72,51 @@ class Lease extends Model
     public function tenant(): BelongsTo
     {
         return $this->belongsTo(Tenant::class);
+    }
+
+    /**
+     * The tenant's last day in the unit: the termination date when ended early, else the contract end.
+     */
+    public function lastDay(): CarbonImmutable
+    {
+        return $this->terminated_on ?? $this->ends_on;
+    }
+
+    /**
+     * Clamp a date into this lease's term (compared as Y-m-d strings; dates are UTC-midnight casts).
+     */
+    public function clampToTerm(CarbonImmutable $date): CarbonImmutable
+    {
+        $day = $date->toDateString();
+
+        if ($day < $this->starts_on->toDateString()) {
+            return $this->starts_on;
+        }
+
+        if ($day > $this->ends_on->toDateString()) {
+            return $this->ends_on;
+        }
+
+        return CarbonImmutable::parse($day);
+    }
+
+    /**
+     * A cancelled lease is zero-length: its last day is before its start. It never blocks the unit or bills.
+     */
+    public function isCancelled(): bool
+    {
+        return $this->terminated_on !== null
+            && $this->terminated_on->toDateString() < $this->starts_on->toDateString();
+    }
+
+    /**
+     * Last day of the first rent period (capped at ends_on). Cancelling is allowed up to this day (Task 13).
+     */
+    public function firstPeriodEnd(): CarbonImmutable
+    {
+        $end = $this->starts_on->addMonthsNoOverflow($this->period->months())->subDay();
+
+        return $end->toDateString() > $this->ends_on->toDateString() ? $this->ends_on : $end;
     }
 
     /**

@@ -50,6 +50,7 @@ class LeaseTest extends TestCase
             'ends_on' => '2027-12-31',
             'period' => 'annual',
             'rent' => '1,200,000.50',
+            'billing_start' => 'lease_start',
         ], $overrides);
     }
 
@@ -155,15 +156,19 @@ class LeaseTest extends TestCase
         [$landlord, $unit, $tenant] = $this->setUpLandlord();
         $lease = Lease::factory()->for($unit)->for($tenant)->create();
 
-        $this->actingAs($landlord->owner)->post(route('leases.end', $lease))->assertRedirect();
+        $this->actingAs($landlord->owner)->post(route('leases.end', $lease), ['terminated_on' => '2027-01-14'])->assertRedirect();
 
         $lease->refresh();
         $this->assertSame(LeaseStatus::Ended, $lease->status);
         $this->assertNotNull($lease->ended_at);
+        $this->assertSame('2027-01-14', $lease->terminated_on?->toDateString());
 
         $this->actingAs($landlord->owner)->post(route('leases.end', $lease))->assertSessionHasErrors('lease');
     }
 
+    /**
+     * Upcoming leases are cancelled (Task 13), never ended.
+     */
     public function test_upcoming_lease_can_be_ended(): void
     {
         [$landlord, $unit, $tenant] = $this->setUpLandlord();
@@ -171,17 +176,15 @@ class LeaseTest extends TestCase
             'starts_on' => '2027-03-01', 'ends_on' => '2027-12-31', 'status' => LeaseStatus::Upcoming,
         ]);
 
-        $this->actingAs($landlord->owner)->post(route('leases.end', $lease))->assertSessionHasNoErrors();
+        $this->actingAs($landlord->owner)->post(route('leases.end', $lease))
+            ->assertSessionHasErrors(['lease' => 'Cancel an upcoming lease instead of ending it.']);
 
-        $this->assertSame(LeaseStatus::Ended, $lease->fresh()->status);
-        $this->assertNotNull($lease->fresh()->ended_at);
+        $this->assertSame(LeaseStatus::Upcoming, $lease->fresh()->status);
+        $this->assertNull($lease->fresh()->terminated_on);
     }
 
     /**
-     * Characterizes current behavior: the overlap check ignores ended leases.
-     * Whether an early-ended lease's original period should still block new leases
-     * is a pending business decision (see docs/superpowers/plans/phase-2a-deferred.md);
-     * Phase 3 may change this rule and this test with it.
+     * An early-ended lease occupies the unit up to and including its last day (terminated_on).
      */
     public function test_unit_can_be_leased_again_after_lease_ended_early(): void
     {
@@ -190,7 +193,8 @@ class LeaseTest extends TestCase
             'starts_on' => '2027-01-01', 'ends_on' => '2027-12-31', 'status' => LeaseStatus::Active,
         ]);
 
-        $this->actingAs($landlord->owner)->post(route('leases.end', $lease))->assertSessionHasNoErrors();
+        $this->actingAs($landlord->owner)->post(route('leases.end', $lease), ['terminated_on' => '2027-01-14'])
+            ->assertSessionHasNoErrors();
 
         $this->actingAs($landlord->owner)->post(route('leases.store'), $this->payload($unit, $tenant, [
             'starts_on' => '2027-01-15', 'ends_on' => '2028-01-14',

@@ -1,5 +1,6 @@
 import { Form } from '@inertiajs/react';
 import { useState } from 'react';
+import type { ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import {
     Dialog,
@@ -24,6 +25,8 @@ type Props = {
     confirmVariant?: 'default' | 'destructive' | 'outline';
     triggerSize?: 'default' | 'sm';
     testId?: string;
+    /** Extra form fields (e.g. a date or a reason) submitted with the confirmation. */
+    children?: ReactNode;
 };
 
 export default function ConfirmAction({
@@ -36,6 +39,7 @@ export default function ConfirmAction({
     confirmVariant = 'destructive',
     triggerSize = 'default',
     testId,
+    children,
 }: Props) {
     const [open, setOpen] = useState(false);
 
@@ -60,23 +64,26 @@ export default function ConfirmAction({
                     onFinish={() => setOpen(false)}
                 >
                     {({ processing }) => (
-                        <DialogFooter className="gap-2">
-                            <DialogClose asChild>
-                                <Button type="button" variant="secondary">
-                                    Cancel
+                        <>
+                            {children}
+                            <DialogFooter className="gap-2">
+                                <DialogClose asChild>
+                                    <Button type="button" variant="secondary">
+                                        Cancel
+                                    </Button>
+                                </DialogClose>
+                                <Button
+                                    type="submit"
+                                    variant={confirmVariant}
+                                    disabled={processing}
+                                    data-test={
+                                        testId ? `${testId}-confirm` : undefined
+                                    }
+                                >
+                                    {confirmLabel}
                                 </Button>
-                            </DialogClose>
-                            <Button
-                                type="submit"
-                                variant={confirmVariant}
-                                disabled={processing}
-                                data-test={
-                                    testId ? `${testId}-confirm` : undefined
-                                }
-                            >
-                                {confirmLabel}
-                            </Button>
-                        </DialogFooter>
+                            </DialogFooter>
+                        </>
                     )}
                 </Form>
             </DialogContent>

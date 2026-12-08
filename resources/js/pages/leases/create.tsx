@@ -1,4 +1,5 @@
 import { Form, Head } from '@inertiajs/react';
+import { useState } from 'react';
 import Heading from '@/components/heading';
 import InputError from '@/components/input-error';
 import { Button } from '@/components/ui/button';
@@ -12,6 +13,8 @@ type Props = {
     units: (SelectOption & { occupied: boolean })[];
     tenants: SelectOption[];
     periods: Option[];
+    billingStarts: Option[];
+    today: string;
     selectedUnitId: number | null;
     selectedTenantId: number | null;
 };
@@ -22,9 +25,14 @@ export default function LeasesCreate({
     units,
     tenants,
     periods,
+    billingStarts,
+    today,
     selectedUnitId,
     selectedTenantId,
 }: Props) {
+    const [startsOn, setStartsOn] = useState('');
+    const started = startsOn !== '' && startsOn <= today;
+
     return (
         <>
             <Head title="New lease" />
@@ -88,6 +96,10 @@ export default function LeasesCreate({
                                         name="starts_on"
                                         type="date"
                                         required
+                                        value={startsOn}
+                                        onChange={(event) =>
+                                            setStartsOn(event.target.value)
+                                        }
                                     />
                                     <InputError message={errors.starts_on} />
                                 </div>
@@ -137,6 +149,33 @@ export default function LeasesCreate({
                                     <InputError message={errors.period} />
                                 </div>
                             </div>
+                            {started && (
+                                <fieldset className="grid gap-2">
+                                    <legend className="mb-2 text-sm font-medium">
+                                        Billing
+                                    </legend>
+                                    {billingStarts.map((option) => (
+                                        <label
+                                            key={option.value}
+                                            className="flex items-center gap-2 text-sm"
+                                        >
+                                            <input
+                                                type="radio"
+                                                name="billing_start"
+                                                value={option.value}
+                                                required
+                                            />
+                                            {option.label}
+                                        </label>
+                                    ))}
+                                    <p className="text-sm text-muted-foreground">
+                                        This lease has already started. Choose
+                                        whether its current period is billed;
+                                        rent is due at the start of each period.
+                                    </p>
+                                </fieldset>
+                            )}
+                            <InputError message={errors.billing_start} />
                             <Button disabled={processing}>Create lease</Button>
                         </>
                     )}
