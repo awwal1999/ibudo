@@ -1,6 +1,11 @@
 import type { Money } from './portfolio';
 
-export type InvoiceStatus = 'open' | 'partially_paid' | 'paid' | 'void';
+export type InvoiceStatus =
+    | 'open'
+    | 'partially_paid'
+    | 'paid'
+    | 'overdue'
+    | 'void';
 
 export type InvoiceLineRow = {
     id: number;
@@ -9,6 +14,8 @@ export type InvoiceLineRow = {
     name: string;
     amount: Money;
     paid_amount: Money;
+    waived: boolean;
+    can_waive: boolean;
 };
 
 export type InvoiceRow = {
@@ -70,6 +77,7 @@ export type LeaseDetail = {
     rent: Money;
     status: 'upcoming' | 'active' | 'ended';
     status_label: string;
+    late_fee: LateFeeSettings;
 };
 
 export type PaymentListRow = PaymentRow & {
@@ -86,4 +94,56 @@ export type Paginated<T> = {
     total: number;
     prev_page_url: string | null;
     next_page_url: string | null;
+};
+
+export type LateFeeType = 'none' | 'flat' | 'percent';
+
+export type LateFeeSettings = {
+    type: LateFeeType;
+    type_label: string;
+    amount: Money | null;
+    amount_input: string | null;
+    percent: string | null;
+    grace_days: number;
+    recurring: boolean;
+};
+
+export type PaymentEventRow = {
+    id: number;
+    kind: 'on_time' | 'late' | 'partial' | 'overdue';
+    kind_label: string;
+    days_late: number;
+    amount: Money;
+    occurred_on: string;
+    lease_id: number;
+    unit_label: string;
+    property_name: string;
+};
+
+export type PaymentHistory = {
+    on_time: number;
+    late: number;
+    average_days_late: string | null;
+    events: PaymentEventRow[];
+};
+
+export type CollectionsPeriod = {
+    label: string;
+    expected: Money;
+    collected: Money;
+};
+
+export type CollectionsOverview = {
+    month: CollectionsPeriod;
+    year: CollectionsPeriod;
+    overdue_total: Money;
+    overdue_leases: number;
+    overdue: {
+        lease_id: number;
+        tenant_name: string;
+        unit_label: string;
+        property_name: string;
+        outstanding: Money;
+        days_late: number;
+    }[];
 };

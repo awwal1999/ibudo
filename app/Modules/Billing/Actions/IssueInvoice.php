@@ -12,6 +12,7 @@ use App\Modules\Billing\Schedule\BillingPeriod;
 use App\Modules\Ledger\Posting\JournalLine;
 use App\Modules\Ledger\Posting\PostJournal;
 use App\Modules\Tenancy\Models\Lease;
+use App\Support\BusinessDate;
 use App\Support\Money;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
@@ -30,14 +31,15 @@ final class IssueInvoice
 
     /**
      * @param  list<InvoiceLineData>  $lines
+     * @param  CarbonImmutable|null  $today  Lagos today; defaults to BusinessDate::today()
      */
-    public function handle(Lease $lease, InvoiceKind $kind, ?BillingPeriod $period, CarbonImmutable $dueOn, array $lines): Invoice
+    public function handle(Lease $lease, InvoiceKind $kind, ?BillingPeriod $period, CarbonImmutable $dueOn, array $lines, ?CarbonImmutable $today = null): Invoice
     {
         if ($lines === []) {
             throw new InvalidArgumentException('An invoice needs at least one line.');
         }
 
-        return DB::transaction(function () use ($lease, $kind, $period, $dueOn, $lines): Invoice {
+        return DB::transaction(function () use ($lease, $kind, $period, $dueOn, $lines, $today): Invoice {
             $currency = $lease->rent->currency;
             $total = Money::zero($currency);
 
@@ -53,7 +55,8 @@ final class IssueInvoice
                 'period_start' => $period?->start,
                 'period_end' => $period?->end,
                 'due_on' => $dueOn,
-                'status' => InvoiceStatus::Open,
+                // A backdated invoice is already overdue when issued (one status rule everywhere).
+                'status' => InvoiceStatus::for(0, $total->amount, $dueOn, $today ?? BusinessDate::today()),
                 'total' => $total,
                 'paid_amount' => Money::zero($currency),
                 'issued_at' => now(),

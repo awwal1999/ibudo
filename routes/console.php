@@ -18,3 +18,10 @@ Schedule::command('invoices:generate')
     ->dailyAt('00:10')
     ->timezone((string) config('ibudo.timezone'))
     ->withoutOverlapping();
+
+// After invoices:generate so tonight's invoices are checked too. Locks each lease row first (same order as
+// generation and allocation), so a manual run alongside the schedule is safe.
+Schedule::command('invoices:mark-overdue')
+    ->dailyAt('00:15')
+    ->timezone((string) config('ibudo.timezone'))
+    ->withoutOverlapping();

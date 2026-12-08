@@ -44,6 +44,7 @@ class TenantLeaseController extends Controller
                 'period_label' => $lease->period->label(),
                 'status' => $lease->status->value,
                 'status_label' => $lease->statusLabel(),
+                'late_fee' => $lease->lateFee()->toProps($lease->rent->currency),
             ],
             'account' => $summary->for($lease),
             'invoices' => Invoice::query()

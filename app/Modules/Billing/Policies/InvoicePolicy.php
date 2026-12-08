@@ -22,4 +22,12 @@ class InvoicePolicy
     {
         return $this->charges->allowed($user, $invoice->lease);
     }
+
+    /**
+     * Waiving a late fee writes money off, like voiding (pending Margaret, decision 6).
+     */
+    public function waiveLateFee(User $user, Invoice $invoice): bool
+    {
+        return $this->charges->allowed($user, $invoice->lease);
+    }
 }

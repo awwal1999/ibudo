@@ -75,7 +75,7 @@ class GenerateInvoicesTest extends TestCase
         $this->assertCount(1, $issued);
         $invoice = Invoice::query()->with('lines')->firstOrFail();
         $this->assertSame(InvoiceKind::Period, $invoice->kind);
-        $this->assertSame(InvoiceStatus::Open, $invoice->status);
+        $this->assertSame(InvoiceStatus::Overdue, $invoice->status);
         $this->assertSame('2027-01-01', $invoice->period_start?->toDateString());
         $this->assertSame('2027-12-31', $invoice->period_end?->toDateString());
         $this->assertSame('2027-01-01', $invoice->due_on->toDateString());

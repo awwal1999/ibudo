@@ -4,15 +4,19 @@ namespace App\Modules\Tenancy\Http\Controllers;
 
 use App\Http\Controllers\Controller;
 use App\Models\User;
+use App\Modules\Admin\Audit\AuditLogger;
 use App\Modules\Portfolio\Access\AccessScope;
 use App\Modules\Portfolio\Access\CurrentLandlord;
 use App\Modules\Portfolio\Access\LandlordAccess;
 use App\Modules\Portfolio\Access\ManagerAudit;
 use App\Modules\Portfolio\Contracts\UnitOccupancy;
+use App\Modules\Portfolio\Enums\LandlordPermission;
 use App\Modules\Portfolio\Models\Unit;
 use App\Modules\Tenancy\Actions\CreateLease;
 use App\Modules\Tenancy\Actions\EndLease;
+use App\Modules\Tenancy\Data\LateFeeSettings;
 use App\Modules\Tenancy\Enums\BillingStart;
+use App\Modules\Tenancy\Enums\LateFeeType;
 use App\Modules\Tenancy\Enums\LeasePeriod;
 use App\Modules\Tenancy\Enums\LeaseStatus;
 use App\Modules\Tenancy\Exceptions\BillingStartNotAllowedException;
@@ -70,6 +74,8 @@ class LeaseController extends Controller
             'tenants' => $tenants,
             'periods' => LeasePeriod::options(),
             'billingStarts' => BillingStart::options(),
+            'lateFeeTypes' => LateFeeType::options(),
+            'canSetLateFee' => $scope->grants(LandlordPermission::ChargesManage),
             'today' => BusinessDate::today()->toDateString(),
             'selectedUnitId' => $request->integer('unit_id') ?: null,
             'selectedTenantId' => $request->integer('tenant_id') ?: null,
@@ -96,6 +102,7 @@ class LeaseController extends Controller
                 LeasePeriod::from($data['period']),
                 Money::fromDecimal($data['rent'], $landlord->currency),
                 $request->enum('billing_start', BillingStart::class) ?? BillingStart::LeaseStart,
+                LateFeeSettings::fromInput($data, $landlord->currency),
             );
         } catch (LeaseOverlapException $e) {
             return back()->withErrors(['starts_on' => $e->getMessage()])->withInput();
@@ -114,7 +121,12 @@ class LeaseController extends Controller
             'period' => $lease->period->value,
             'rent_amount' => $lease->rent->amount,
             'currency' => $lease->rent->currency,
+            'late_fee' => $lease->lateFee()->toAudit(),
         ]);
+
+        if ($lease->lateFee()->isOn()) {
+            app(AuditLogger::class)->record('lease.late_fee_changed', $lease, LateFeeSettings::none()->toAudit(), $lease->lateFee()->toAudit(), $lease->landlord_id);
+        }
 
         if ($lease->billing_starts_on->toDateString() > $lease->ends_on->toDateString()) {
             Inertia::flash('toast', ['type' => 'info', 'message' => 'Lease added. Nothing left to bill on it.']);

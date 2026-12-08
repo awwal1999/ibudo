@@ -4,10 +4,14 @@ namespace Tests\Feature\Payments;
 
 use App\Models\User;
 use App\Modules\Billing\Actions\GenerateInvoices;
+use App\Modules\Billing\Actions\ProcessOverdueInvoices;
 use App\Modules\Identity\Enums\Role;
 use App\Modules\Payments\Actions\RecordOfflinePayment;
 use App\Modules\Portfolio\Models\Property;
 use App\Modules\Portfolio\Models\Unit;
+use App\Modules\Tenancy\Actions\UpdateLateFee;
+use App\Modules\Tenancy\Data\LateFeeSettings;
+use App\Modules\Tenancy\Enums\LateFeeType;
 use App\Modules\Tenancy\Models\Lease;
 use App\Modules\Tenancy\Models\Tenant;
 use App\Support\Money;
@@ -96,5 +100,23 @@ class TenantLeasePageTest extends TestCase
                 ->missing('home.terminated_on'));
         $this->actingAs($user)->get(route('tenant.homes'))
             ->assertInertia(fn (AssertableInertia $page) => $page->where('homes.0.ends_on', '2027-03-31'));
+    }
+
+    public function test_tenant_sees_overdue_invoices_late_fees_and_the_late_fee_rule(): void
+    {
+        [$user, $lease] = $this->linkedLease();
+        app(UpdateLateFee::class)->handle($lease, new LateFeeSettings(LateFeeType::Percent, 525, 0, false));
+        app(GenerateInvoices::class)->handle($lease);
+        app(ProcessOverdueInvoices::class)->handle($lease);
+
+        $this->actingAs($user)->get(route('tenant.leases.show', $lease))
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('home.late_fee.type', 'percent')
+                ->where('home.late_fee.percent', '5.25')
+                ->where('invoices.0.status', 'overdue')
+                ->where('invoices.0.lines.1.type', 'late_fee')
+                ->where('invoices.0.lines.1.amount.amount', 6_300_000)
+                ->where('invoices.0.lines.1.can_waive', false));
     }
 }

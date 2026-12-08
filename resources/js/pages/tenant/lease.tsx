@@ -3,12 +3,19 @@ import AccountSummary from '@/components/billing/account-summary';
 import InvoiceList from '@/components/billing/invoice-list';
 import PaymentList from '@/components/billing/payment-list';
 import Heading from '@/components/heading';
+import { describeLateFee } from '@/lib/billing';
 import { formatMoney } from '@/lib/money';
 import { homes as homesRoute } from '@/routes/tenant';
-import type { Home, InvoiceRow, LeaseAccount, PaymentRow } from '@/types';
+import type {
+    Home,
+    InvoiceRow,
+    LateFeeSettings,
+    LeaseAccount,
+    PaymentRow,
+} from '@/types';
 
 type Props = {
-    home: Home;
+    home: Home & { late_fee: LateFeeSettings };
     account: LeaseAccount;
     invoices: InvoiceRow[];
     payments: PaymentRow[];
@@ -36,6 +43,11 @@ export default function TenantLease({
                             ? 'Cancelled by your landlord.'
                             : `${home.starts_on} to ${home.ends_on}`}
                     </p>
+                    {home.late_fee.type !== 'none' && (
+                        <p className="text-sm text-muted-foreground">
+                            Late fee: {describeLateFee(home.late_fee)}
+                        </p>
+                    )}
                 </div>
 
                 <AccountSummary account={account} viewer="tenant" />

@@ -5,10 +5,13 @@ namespace App\Modules\Billing\Models;
 use App\Modules\Billing\Enums\InvoiceKind;
 use App\Modules\Billing\Enums\InvoiceLineType;
 use App\Modules\Billing\Enums\InvoiceStatus;
+use App\Modules\Portfolio\Access\AccessScope;
 use App\Modules\Tenancy\Models\Lease;
+use App\Support\BusinessDate;
 use App\Support\Casts\MoneyCast;
 use App\Support\Money;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -76,9 +79,9 @@ class Invoice extends Model
     }
 
     /**
-     * Recompute paid_amount from the lines and the status from paid vs total. Void invoices are left alone.
+     * Recompute paid_amount from the lines, then the status. Void invoices are left alone.
      */
-    public function syncPaid(): void
+    public function syncPaid(?CarbonImmutable $today = null): void
     {
         if ($this->status === InvoiceStatus::Void) {
             return;
@@ -87,11 +90,33 @@ class Invoice extends Model
         $paid = (int) InvoiceLine::query()->where('invoice_id', $this->id)->sum('paid_amount');
 
         $this->paid_amount = Money::of($paid, $this->total->currency);
-        $this->status = match (true) {
-            $paid === 0 => InvoiceStatus::Open,
-            $paid >= $this->total->amount => InvoiceStatus::Paid,
-            default => InvoiceStatus::PartiallyPaid,
-        };
+        $this->refreshStatus($today);
+    }
+
+    /**
+     * Recompute the status from paid_amount, total and due_on (InvoiceStatus::for) and save. Void stays void.
+     */
+    public function refreshStatus(?CarbonImmutable $today = null): void
+    {
+        if ($this->status === InvoiceStatus::Void) {
+            return;
+        }
+
+        $this->status = InvoiceStatus::for($this->paid_amount->amount, $this->total->amount, $this->due_on, $today ?? BusinessDate::today());
         $this->save();
+    }
+
+    /**
+     * Invoices on leases the scope can see.
+     *
+     * @param  Builder<Invoice>  $query
+     */
+    public function scopeVisibleTo(Builder $query, AccessScope $scope): void
+    {
+        $query->where('invoices.landlord_id', $scope->landlordId);
+
+        if (! $scope->coversAllProperties()) {
+            $query->whereIn('invoices.lease_id', Lease::query()->visibleTo($scope)->select('leases.id'));
+        }
     }
 }

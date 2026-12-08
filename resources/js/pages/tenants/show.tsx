@@ -1,4 +1,5 @@
 import { Form, Head, Link, usePage } from '@inertiajs/react';
+import PaymentHistory from '@/components/billing/payment-history';
 import ConfirmAction from '@/components/confirm-action';
 import Heading from '@/components/heading';
 import InputError from '@/components/input-error';
@@ -13,12 +14,18 @@ import {
     destroy as destroyInvite,
     store as storeInvite,
 } from '@/routes/tenants/invite';
-import type { LeaseRow, TenantDetail, TenantInvite } from '@/types';
+import type {
+    LeaseRow,
+    PaymentHistory as History,
+    TenantDetail,
+    TenantInvite,
+} from '@/types';
 
 type Props = {
     tenant: TenantDetail;
     leases: LeaseRow[];
     invite: TenantInvite | null;
+    payment_history: History | null;
     can: { update: boolean; create_lease: boolean; invite: boolean };
 };
 
@@ -28,7 +35,13 @@ const statusVariant = {
     ended: 'outline',
 } as const;
 
-export default function TenantsShow({ tenant, leases, invite, can }: Props) {
+export default function TenantsShow({
+    tenant,
+    leases,
+    invite,
+    payment_history,
+    can,
+}: Props) {
     const { errors } = usePage().props;
 
     return (
@@ -309,6 +322,10 @@ export default function TenantsShow({ tenant, leases, invite, can }: Props) {
                         </table>
                     )}
                 </section>
+
+                {payment_history && (
+                    <PaymentHistory history={payment_history} />
+                )}
             </div>
         </>
     );

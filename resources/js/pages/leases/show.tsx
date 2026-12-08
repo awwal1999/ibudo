@@ -2,6 +2,7 @@ import { Head, Link, usePage } from '@inertiajs/react';
 import AccountSummary from '@/components/billing/account-summary';
 import ChargeTemplates from '@/components/billing/charge-templates';
 import InvoiceList from '@/components/billing/invoice-list';
+import LateFeeSettings from '@/components/billing/late-fee-settings';
 import OneOffChargeDialog from '@/components/billing/one-off-charge-dialog';
 import PaymentList from '@/components/billing/payment-list';
 import RecordPaymentDialog from '@/components/billing/record-payment-dialog';
@@ -13,6 +14,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { formatMoney } from '@/lib/money';
+import { waive } from '@/routes/invoice-lines';
 import { markVoid } from '@/routes/invoices';
 import { cancel } from '@/routes/leases';
 import { proof, reverse } from '@/routes/payments';
@@ -22,6 +24,7 @@ import type {
     InvoiceRow,
     LeaseAccount,
     LeaseDetail,
+    Option,
     PaymentRow,
 } from '@/types';
 
@@ -31,12 +34,14 @@ type Props = {
     invoices: InvoiceRow[];
     payments: PaymentRow[] | null;
     templates: ChargeTemplateRow[];
+    late_fee_types: Option[];
     today: string;
     can: {
         manage_charges: boolean;
         record_payment: boolean;
         view_payments: boolean;
         cancel: boolean;
+        manage_late_fee: boolean;
     };
 };
 
@@ -46,6 +51,7 @@ export default function LeasesShow({
     invoices,
     payments,
     templates,
+    late_fee_types,
     today,
     can,
 }: Props) {
@@ -126,6 +132,21 @@ export default function LeasesShow({
                     <InputError message={errors.invoice} />
                     <InvoiceList
                         invoices={invoices}
+                        renderLineActions={(line) =>
+                            line.can_waive ? (
+                                <ConfirmAction
+                                    form={waive.form(line.id)}
+                                    triggerLabel="Waive"
+                                    triggerSize="sm"
+                                    variant="outline"
+                                    confirmVariant="default"
+                                    title="Waive this late fee?"
+                                    description={`Removes the ${formatMoney(line.amount)} ${line.name.toLowerCase()} from the invoice. It is not added again.`}
+                                    confirmLabel="Waive late fee"
+                                    testId={`waive-line-${line.id}`}
+                                />
+                            ) : null
+                        }
                         renderActions={(invoice) =>
                             invoice.can_void ? (
                                 <ConfirmAction
@@ -193,6 +214,13 @@ export default function LeasesShow({
                         />
                     </section>
                 )}
+
+                <LateFeeSettings
+                    leaseId={lease.id}
+                    lateFee={lease.late_fee}
+                    types={late_fee_types}
+                    canManage={can.manage_late_fee}
+                />
 
                 <ChargeTemplates
                     leaseId={lease.id}

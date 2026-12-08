@@ -4,13 +4,19 @@ namespace Tests\Feature\Payments;
 
 use App\Modules\Billing\Actions\CreateOneOffCharge;
 use App\Modules\Billing\Actions\GenerateInvoices;
+use App\Modules\Billing\Actions\ProcessOverdueInvoices;
 use App\Modules\Billing\Models\ChargeTemplate;
+use App\Modules\Billing\Models\InvoiceLine;
 use App\Modules\Payments\Actions\RecordOfflinePayment;
 use App\Modules\Payments\Actions\ReversePayment;
 use App\Modules\Portfolio\Enums\LandlordPermission;
 use App\Modules\Portfolio\Enums\ManagerScope;
 use App\Modules\Portfolio\Models\Property;
 use App\Modules\Portfolio\Models\Unit;
+use App\Modules\Tenancy\Actions\UpdateLateFee;
+use App\Modules\Tenancy\Data\LateFeeSettings;
+use App\Modules\Tenancy\Enums\LateFeeType;
+use App\Modules\Tenancy\Enums\LeasePeriod;
 use App\Modules\Tenancy\Models\Lease;
 use App\Support\Money;
 use Carbon\CarbonImmutable;
@@ -52,7 +58,7 @@ class LeaseAccountPageTest extends TestCase
                 ->where('account.credit.amount', 0)
                 ->has('invoices', 1)
                 ->has('invoices.0.lines', 2)
-                ->where('invoices.0.status', 'partially_paid')
+                ->where('invoices.0.status', 'overdue')
                 ->where('invoices.0.can_void', false)
                 ->has('payments', 1)
                 ->where('payments.0.note', 'Cash')
@@ -124,5 +130,49 @@ class LeaseAccountPageTest extends TestCase
             ->assertInertia(fn (AssertableInertia $page) => $page->where('units.0.lease_id', $lease->id));
         $this->actingAs($noTenants)->get(route('properties.show', $property))
             ->assertInertia(fn (AssertableInertia $page) => $page->where('units.0.lease_id', null));
+    }
+
+    public function test_page_shows_overdue_status_late_fee_lines_and_settings(): void
+    {
+        $landlord = $this->createLandlord();
+        $landlord->forceFill(['invoice_lead_days' => 0])->save();
+        $lease = Lease::factory()->for(Unit::factory()->for(Property::factory()->for($landlord)))->create([
+            'period' => LeasePeriod::Monthly,
+            'rent' => Money::of(10_000_000, 'NGN'),
+        ]);
+        app(UpdateLateFee::class)->handle($lease, new LateFeeSettings(LateFeeType::Flat, 500_000, 3, true));
+        app(GenerateInvoices::class)->handle($lease);
+        app(ProcessOverdueInvoices::class)->handle($lease);
+        $fee = InvoiceLine::query()->where('type', 'late_fee')->firstOrFail();
+        $leasesOnly = $this->createManager($landlord, ManagerScope::All, [LandlordPermission::TenantsView, LandlordPermission::LeasesManage])->manager;
+
+        $this->actingAs($landlord->owner)->get(route('leases.show', $lease))
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('invoices.0.status', 'overdue')
+                ->where('invoices.0.status_label', 'Overdue')
+                ->has('invoices.0.lines', 2)
+                ->where('invoices.0.lines.0.can_waive', false)
+                ->where('invoices.0.lines.1.type', 'late_fee')
+                ->where('invoices.0.lines.1.waived', false)
+                ->where('invoices.0.lines.1.can_waive', true)
+                ->where('lease.late_fee.type', 'flat')
+                ->where('lease.late_fee.amount_input', '5000.00')
+                ->where('lease.late_fee.grace_days', 3)
+                ->where('lease.late_fee.recurring', true)
+                ->has('late_fee_types', 3)
+                ->where('can.manage_late_fee', true));
+
+        $this->actingAs($leasesOnly)->get(route('leases.show', $lease))
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('invoices.0.lines.1.can_waive', false)
+                ->where('can.manage_late_fee', false));
+
+        $this->actingAs($landlord->owner)->post(route('invoice-lines.waive', $fee))->assertSessionHasNoErrors();
+
+        $this->actingAs($landlord->owner)->get(route('leases.show', $lease))
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('invoices.0.lines.1.waived', true)
+                ->where('invoices.0.lines.1.can_waive', false)
+                ->where('invoices.0.total.amount', 10_000_000));
     }
 }
